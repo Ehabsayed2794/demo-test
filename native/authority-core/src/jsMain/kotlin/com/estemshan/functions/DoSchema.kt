@@ -83,6 +83,14 @@ CREATE TABLE IF NOT EXISTS match_outbox (
   payload     TEXT NOT NULL,
   occurred_at INTEGER NOT NULL
 );
+-- Seasons/current singleton, snapshotted into this per-match DO at match
+-- start (same pattern as `profiles`): the settlement's lazy season reset
+-- reads it inside its transaction via DoSettlementTx.currentLazyResetSeason.
+-- Per-match snapshot, NOT a global authority — the seed path writes it.
+CREATE TABLE IF NOT EXISTS season_state (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
 -- NOTE (O-06 identity): the `identities` mapping deliberately does NOT live
 -- inside this per-match DO. Per-match storage cannot be the source of truth
 -- for account identity across matches. The canonical `identities` table lives

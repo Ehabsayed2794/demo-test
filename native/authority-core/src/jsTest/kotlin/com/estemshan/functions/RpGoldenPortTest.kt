@@ -57,10 +57,10 @@ import kotlin.test.assertTrue
  * reasons): fake-observable goldens (write-order event log,
  * reads-before-writes interleaving, profileReads counters), emulator
  * goldens (`SettlementRpEmulatorTest`, `SettlementLedgerEmulatorTest` —
- * they need a live Firebase emulator), and the `s1`→`s2` season-alignment
- * winner that needs the `seasons/current` singleton backend Step 4 is
- * wiring on this same branch (DoSchema.kt/DoStorage.kt, owned by the
- * parallel agent — untouched here).
+ * they need a live Firebase emulator). The `s1`→`s2` season-alignment
+ * winner IS now ported (seasonIdIsPreservedWhenCurrentS2…): the DO
+ * adapter's season_state snapshot + DoSettlementTx.currentLazyResetSeason
+ * landed after Step 5, which unblocked it.
  */
 class RpGoldenPortTest {
 
@@ -129,6 +129,12 @@ class RpGoldenPortTest {
 
   private fun seedProfiles(db: dynamic, docs: Map<String, Map<String, Any?>>) {
     for ((uid, doc) in docs) seedProfile(db, uid, doc)
+  }
+
+  /** Seeds the per-match seasons/current snapshot (season_state, id='current'). */
+  private fun seedSeason(db: dynamic, doc: Map<String, Any?>) {
+    val stmt: dynamic = js("db.prepare('INSERT OR REPLACE INTO season_state(id, data) VALUES (?,?)')")
+    stmt.run("current", toJson(doc))
   }
 
   /** Uniform seated table of `[uids]` each at `[rp]` (null = no rp key). */
@@ -620,14 +626,9 @@ class RpGoldenPortTest {
 
   /**
    * Source: RpApplicationTest.seasonIdIsPreservedWhenCurrentAndAdoptedWhenAbsent
-   * (line 736), as it holds on today's DO path. `DoSettlementTx` serves
-   * the interface default `currentLazyResetSeason() == "s1"`, so this
-   * ports the Q22 alignment for the only season the DO adapter can
-   * currently name: a present "s1" is preserved, an absent one adopts
-   * "s1". The "s2" variant (whose lazy-reset season arrives through the
-   * `seasons/current` singleton — Admin path only on main today) is
-   * listed Unverified: it needs Step 4's season backend in
-   * DoSchema/DoStorage, which this agent must not touch.
+   * (line 736), s1 variant. With no season_state row, currentLazyResetSeason
+   * is null and the alignment serves the bootstrap "s1": a present "s1" is
+   * preserved, an absent one adopts "s1". The s2 variant is the next test.
    */
   @Test
   fun seasonIdIsPreservedWhenCurrentAndAdoptedWhenAbsentOverRealSqlite() = runTest {
@@ -648,6 +649,60 @@ class RpGoldenPortTest {
 
     expectStoredProfile(db, "u1", current, expectedWrite(rp = 732, tier = "Gold", division = "II", king = 1, seasonId = "s1"))
     expectStoredProfile(db, "u2", rpProfile("u2", 690), expectedWrite(rp = 682, tier = "Gold", division = "III", koz = 1, seasonId = "s1"))
+  }
+
+  /**
+   * Source: RpApplicationTest.seasonIdIsPreservedWhenCurrentAndAdoptedWhenAbsent
+   * (line 736), s2 variant. seasons/current = {seasonId: "s2", status: "ACTIVE"}
+   * snapshotted into season_state; u1 carries "s2" (preserved), u2 carries no
+   * seasonId (adopts "s2"). Previously Unverified: the DO adapter had no
+   * seasons/current backend. Now DoSettlementTx.currentLazyResetSeason reads
+   * the season_state snapshot through the AuthorityError port of
+   * lazyResetSeasonOf.
+   */
+  @Test
+  fun seasonIdIsPreservedWhenCurrentS2AndAdoptedWhenAbsentOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedSeason(db, linkedMapOf<String, Any?>("seasonId" to "s2", "status" to "ACTIVE"))
+    val current = rpProfile("u1", 690, mapOf("seasonId" to "s2"))
+    seedProfiles(
+      db,
+      mapOf(
+        "u1" to current,
+        "u2" to rpProfile("u2", 690),
+        "u3" to rpProfile("u3", 690),
+        "u4" to rpProfile("u4", 690),
+      ),
+    )
+
+    settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+
+    expectStoredProfile(db, "u1", current, expectedWrite(rp = 732, tier = "Gold", division = "II", king = 1, seasonId = "s2"))
+    expectStoredProfile(db, "u2", rpProfile("u2", 690), expectedWrite(rp = 682, tier = "Gold", division = "III", koz = 1, seasonId = "s2"))
+  }
+
+  /**
+   * A malformed seasons/current snapshot fails the WHOLE settlement closed:
+   * no profile write, no claim. The season is adopted or reset, never guessed
+   * (SettlementDb.kt alignSeatedProfilesToSeason; lazyResetSeasonOf port).
+   */
+  @Test
+  fun aCorruptSeasonSingletonFailsTheSettlementClosedOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedSeason(db, linkedMapOf<String, Any?>("seasonId" to "s2", "status" to "PAUSED"))
+    val seeds = uniformProfiles(690)
+    seedProfiles(db, seeds)
+
+    val error = assertFailsWith<AuthorityError> {
+      settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    }
+    assertEquals("failed-precondition", error.code)
+    assertEquals(0, claimCount(db), "no claim may be written when the season cannot be read")
+    for (uid in listOf("u1", "u2", "u3", "u4")) {
+      assertEquals(seeds.getValue(uid), profileOf(db, uid), "profile for '$uid' must be untouched")
+    }
   }
 
   /**

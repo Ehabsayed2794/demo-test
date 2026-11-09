@@ -266,6 +266,15 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
         parseRowJson(row["data"], "claim")
       }
 
+    // Seasons/current snapshot (per-match DO, seeded at match start). Absent
+    // row -> null (bootstrap); present row parsed by the same fail-closed
+    // lazyResetSeasonOf the Admin adapter uses (AuthorityError port).
+    override suspend fun currentLazyResetSeason(): String? {
+      val row = one(sql, "SELECT data FROM season_state WHERE id = 'current'")
+        ?: return null
+      return parseLazyResetSeason(exists = true, data = parseRowJson(row["data"], "season"))
+    }
+
     // O-06 D6 (Step 2): the DO-owned profile store. A corrupt profile must
     // NOT look like a missing one — refusing loudly here is what keeps a
     // settlement from folding RP against a pre-image it cannot trust.

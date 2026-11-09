@@ -220,6 +220,33 @@ private data class SeatInput(val uid: String, val seat: String, val profile: Map
  */
 private const val DEFAULT_SEASON_ID = "s1"
 
+/**
+ * Firebase-free port of :functions' `lazyResetSeasonOf` (LeaderboardDb.kt:221-235),
+ * same semantics, AuthorityError instead of HttpsError. Absent singleton -> null
+ * (bootstrap); existing doc serves seasonId verbatim, or targetSeasonId while
+ * RUNNING; every malformed shape fails closed with fixed literals that never
+ * echo the value. The DO adapter reads the per-match snapshot of
+ * seasons/current through this; the Admin adapter keeps its own (Firestore).
+ * Named parseLazyResetSeason (not lazyResetSeasonOf) so :functions, which
+ * depends on this module in the same package, cannot resolve an Admin call
+ * site to this AuthorityError version by accident.
+ */
+internal fun parseLazyResetSeason(exists: Boolean, data: Any?): String? {
+  if (!exists) return null
+  val fields = data as? Map<*, *>
+  val seasonId = (fields?.get("seasonId") as? String)?.takeIf { it.isNotBlank() }
+    ?: throw AuthorityError("failed-precondition", "seasons/current has no usable seasonId.")
+  val statusName = fields["status"] as? String
+  val status = SeasonStatus.entries.firstOrNull { it.name == statusName }
+    ?: throw AuthorityError("failed-precondition", "seasons/current has no known status.")
+  if (status != SeasonStatus.RUNNING) return seasonId
+  return (fields["targetSeasonId"] as? String)?.takeIf { it.isNotBlank() }
+    ?: throw AuthorityError(
+      "failed-precondition",
+      "seasons/current is RUNNING with no usable targetSeasonId.",
+    )
+}
+
 /** The legacy `players/rank` string meaning "no rank has ever been assigned". */
 private const val LEGACY_UNRANKED = "Unranked"
 
