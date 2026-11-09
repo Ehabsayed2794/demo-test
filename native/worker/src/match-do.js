@@ -15,6 +15,7 @@
 import { DurableObject } from "cloudflare:workers";
 import coreBundle from "../../authority-core/build/compileSync/js/main/productionExecutable/kotlin/authority-core.js";
 import { isValidMatchId, jsonResponse } from "./callable.js";
+import { drainOnce, outboxBackoff, DRAIN_BATCH_LIMIT } from "./d1-drain.js";
 
 export class MatchDO extends DurableObject {
   constructor(ctx, env) {
@@ -22,6 +23,10 @@ export class MatchDO extends DurableObject {
     // First construction creates the tables; subsequent ones are no-ops.
     ctx.storage.sql.exec(coreBundle.WorkerApi.DO_SCHEMA);
     this.sql = ctx.storage.sql;
+    // Stored explicitly: the base class also sets it, but alarm() must not
+    // depend on that internal. env.DB (D1) is optional — absent until the
+    // owner-gated provisioning milestone; the drain degrades gracefully.
+    this.env = env;
     // The object's own key, from idFromName("match:" + matchId). Kept as a
     // defense-in-depth check: a router bug must not let one match's request
     // rewrite another match's row even if it somehow reaches the wrong stub.
@@ -115,6 +120,12 @@ export class MatchDO extends DurableObject {
         ? await coreBundle.WorkerApi.settleMatch(uid, data, this.sql)
         : await coreBundle.WorkerApi.resolveDecisionTimeout(uid, data, this.sql);
 
+      // The ledger is staged inside the DO during the RPC (post-commit,
+      // best-effort). Arm the drain alarm BEFORE responding so a wake-up is
+      // always pending when the response leaves — the client is never waiting
+      // on it.
+      await this.armOutboxAlarm();
+
       // The raw core result — the outer Worker maps it onto the callable
       // envelope (one place, see unwrapCoreResult).
       return jsonResponse(result, 200);
@@ -123,6 +134,84 @@ export class MatchDO extends DurableObject {
         { error: { status: "INTERNAL", message: "The match object failed." } },
         500,
       );
+    }
+  }
+
+  /** Rows currently staged in match_outbox (cheap local count). */
+  outboxCount() {
+    try {
+      const rows = this.sql.exec("SELECT COUNT(*) AS n FROM match_outbox").toArray();
+      return rows.length > 0 ? Number(rows[0].n) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Arm a wake-up one second out whenever undrained rows exist. */
+  async armOutboxAlarm() {
+    try {
+      if (this.outboxCount() > 0) {
+        await this.ctx.storage.setAlarm(Date.now() + 1000);
+      }
+    } catch {
+      // A failed arm is never fatal; the next RPC re-arms, and a stale
+      // alarm remains safe (alarm() is idempotent).
+    }
+  }
+
+  /**
+   * The drain. Runs without a request context; may use env.DB (D1) —
+   * deliberately AFTER commit, never on the settlement path. Delivery is
+   * at-least-once; ranked_events dedupes on event_key; rows are deleted
+   * only after a confirmed-good batch. Failure ⇒ backoff, nothing lost.
+   */
+  async alarm() {
+    let attempts = 0;
+    try {
+      const stored = await this.ctx.storage.get("outboxDrainAttempts");
+      attempts = typeof stored === "number" ? stored : 0;
+    } catch {
+      attempts = 0;
+    }
+
+    if (!this.env || !this.env.DB) {
+      console.log(`S62_D1_UNBOUND undrained_rows=${this.outboxCount()}`);
+      await this.armWithBackoff(attempts + 1);
+      return;
+    }
+
+    try {
+      const { drained } = await drainOnce({
+        sql: this.sql,
+        d1: this.env.DB,
+        uuid: () => crypto.randomUUID(),
+        now: () => Date.now(),
+      });
+      if (attempts > 0) {
+        await this.ctx.storage.put("outboxDrainAttempts", 0);
+      }
+      if (drained > 0) {
+        console.log(`S62_D1_DRAIN ranked_events_drained=${drained}`);
+      }
+      // The drain works on pages of DRAIN_BATCH_LIMIT; keep moving until empty.
+      if (this.outboxCount() > 0) {
+        await this.ctx.storage.setAlarm(Date.now() + 1000);
+      }
+    } catch (error) {
+      const next = attempts + 1;
+      await this.armWithBackoff(next);
+      // Owner ruling (2026-11-09): no raw error text in the log — a D1
+      // failure must never echo a uid/payload. Stage + attempt only.
+      console.log(`S62_D1_DRAIN_FAILED attempts=${next}`);
+    }
+  }
+
+  async armWithBackoff(attempts) {
+    try {
+      await this.ctx.storage.put("outboxDrainAttempts", attempts);
+      await this.ctx.storage.setAlarm(Date.now() + outboxBackoff(attempts));
+    } catch {
+      // Backoff bookkeeping is best-effort; the rows persist regardless.
     }
   }
 }

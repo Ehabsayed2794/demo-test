@@ -47,6 +47,17 @@ CREATE TABLE IF NOT EXISTS timeout_counts (
   count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (match_id, uid)
 );
+-- O-06 Step 4 (RP_Port_Design D8 / Balance Q5): the private per-player
+-- inactivity document `matches/{id}/inactivity/{uid}` — RD19's
+-- accumulator + window anchor + streak cursor + takeover count. Reclaim
+-- (`reclaimOnce`) reads and replaces it inside its transaction; a
+-- separate document from `timeout_counts` on purpose (RD20's separation).
+CREATE TABLE IF NOT EXISTS inactivity (
+  match_id TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (match_id, uid)
+);
 -- O-06 D6 (Step 2): the DO-owned player profile store. `data` carries the
 -- Firestore-shaped plain map `players/{uid}` holds — rank/RP/season/placement
 -- plus the career counters — as JSON text; the adapter merge-writes only the
@@ -58,4 +69,23 @@ CREATE TABLE IF NOT EXISTS profiles (
   data TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+-- O-06 D3 (Step 3): the per-match outbox. Written post-commit by
+-- DoSettlementDb.appendLedger inside the DO's synchronous, post-claim
+-- stretch; drained by the DO's alarm() to D1 ranked_events (at-least-once,
+-- event_key-deduped). A staging table: it carries the settler's RAW uid
+-- because the DO cannot reach D1 synchronously; ranked_events (the ledger)
+-- is player_id-keyed — see Stage0_O06_D3_D7_Design.md §2.2.
+CREATE TABLE IF NOT EXISTS match_outbox (
+  event_key   TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  match_id    TEXT NOT NULL,
+  uid         TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  occurred_at INTEGER NOT NULL
+);
+-- NOTE (O-06 identity): the `identities` mapping deliberately does NOT live
+-- inside this per-match DO. Per-match storage cannot be the source of truth
+-- for account identity across matches. The canonical `identities` table lives
+-- in the shared D1 database (see Stage0_O06_Internal_Player_ID_Design.md);
+-- each DO snapshots the rows it needs at match start.
 """

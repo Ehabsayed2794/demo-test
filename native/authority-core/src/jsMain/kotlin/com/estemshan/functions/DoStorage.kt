@@ -217,21 +217,43 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
   override suspend fun <T> transact(block: suspend (SettlementDb.SettlementTx) -> T): T =
     block(DoSettlementTx(sql))
 
-  // O-06 D7 (Step 3): the ranked audit ledger / corrections window ride D1's
-  // ranked_events + match_outbox, which this slice does not wire yet. Fail
-  // closed rather than fabricate an audit trail; the core's best-effort hooks
-  // catch this and log, so it never changes a settlement outcome.
+  // O-06 D3+D7 (Step 3): the audit record is staged in the DO-local
+  // match_outbox (one synchronous INSERT, after the claim has committed —
+  // never inside transact; the S62 contract forbids failing settlement from
+  // the ledger). The DO's alarm() drains outbox rows to D1 ranked_events.
+  // A corrupt/absent matchId yields no event_key and mirrors the Admin
+  // adapter's silent no-op; a store failure throws AuthorityError, which
+  // the core's appendQuietly catches and logs — the audit row can be lost,
+  // never the settlement.
   override suspend fun appendLedger(record: Map<String, Any?>) {
-    throw AuthorityError(
-      "unimplemented",
-      "the ranked audit ledger is not wired into the Durable Object store yet (O-06 D7, Step 3).",
+    val docId = SettlementLedger.ledgerDocId(record) ?: return
+    val resolved = LinkedHashMap(record)
+    for ((key, value) in resolved) {
+      if (value is ServerTimestampSentinel) resolved[key] = nowMillis()
+    }
+    val settledBy = (resolved["settledBy"] as? String)?.takeIf { it.isNotBlank() }
+      ?: throw AuthorityError(
+        "failed-precondition",
+        "appendLedger: the audit record carries no settler — refusing to write an unattributable row.",
+      )
+    // One kind today ('rankedLedger'); CORRECTED/APPLIED/FAILED are told apart
+    // by the record's outcomeKind inside the payload, not by a second kind.
+    val kind = "rankedLedger"
+    exec(
+      sql,
+      "INSERT OR IGNORE INTO match_outbox (event_key, kind, match_id, uid, payload, occurred_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?)",
+      docId, kind, resolved["matchId"] as String, settledBy, toJson(resolved), nowMillis(),
     )
   }
 
+  // The corrections window (R25) is fail-closed on the DO path until the
+  // post-D1 milestone wires a D1-backed window read; the core's detector
+  // catches this and logs, so it never changes a settlement outcome.
   override suspend fun readCorrectionWindow(): List<Map<String, Any?>> {
     throw AuthorityError(
       "unimplemented",
-      "the corrections window is not wired into the Durable Object store yet (O-06 D7, Step 3).",
+      "the corrections window is not available on the Durable Object path yet; it needs the D1 binding (O-06, post-provisioning milestone). The repeat detector stays silent here by design.",
     )
   }
 
@@ -301,6 +323,80 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
       )
     }
   }
+}
+
+// ── shared-identity store ──────────────────────────────────────────────
+
+/**
+ * Schema for the SHARED (cross-match) identity store, not the per-match DO.
+ * In production this is the D1 database that also holds the Ranked ledger
+ * (`ranked_events`, `match_outbox`) — one source of truth for uid → player_id
+ * used by every match and every service. The per-match DO deliberately does
+ * NOT own this table; it only snapshots the rows it needs at match start.
+ *
+ * No PII anywhere: identities carry provider, uid and a random UUID only.
+ */
+internal const val CENTRAL_SCHEMA: String = """
+CREATE TABLE IF NOT EXISTS identities (
+  provider TEXT NOT NULL,
+  provider_uid TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (provider, provider_uid)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_identities_player ON identities(player_id);
+"""
+
+/**
+ * Schema for the D1 Ranked ledger — the ledger PR #199's D3/D7 target.
+ * Applied by the D1 provisioning milestone (owner-gated), never by the DO.
+ * The drain resolves player_id inside the same batch (see
+ * Stage0_O06_D3_D7_Design.md §2.1) so player_id is NOT NULL on every row.
+ * `applied_at` is reserved for the post-D1 apply-leg milestone.
+ */
+internal const val D1_LEDGER_SCHEMA: String = """
+CREATE TABLE IF NOT EXISTS ranked_events (
+  event_key   TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  match_id    TEXT NOT NULL,
+  player_id   TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  applied_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ranked_events_player ON ranked_events(player_id);
+"""
+
+/** O-06 ownership (identity key): resolve a Firebase UID to the permanent,
+ * random player_id used by the DO-side ranked tables. One transactional stretch,
+ * race-safe: duplicate (provider, provider_uid) accounts can never share a
+ * player_id, and the same UID always resolves to the same player_id for the life
+ * of the database. No PII is stored — player_id is a random UUID.
+ */
+internal object PlayerId {
+
+  /** Stable resolver: same (provider, uid) ⇒ same player_id, forever. */
+  fun resolveOrCreate(sql: dynamic, uid: String, provider: String = "firebase"): String {
+    if (uid.isBlank()) {
+      throw AuthorityError("invalid-argument", "player_id: uid is required.")
+    }
+    val existing = one(sql, "SELECT player_id FROM identities WHERE provider = ? AND provider_uid = ?", provider, uid)
+    if (existing != null) return existing["player_id"] as String
+    val fresh = newPlayerId()
+    // INSERT OR IGNORE is the same idempotent-upsert idiom the Rust settlement
+    // claim uses: racing callers in the same transaction serialize, the loser
+    // re-reads and gets the winner's row.
+    exec(
+      sql,
+      "INSERT OR IGNORE INTO identities(provider, provider_uid, player_id, created_at) VALUES (?, ?, ?, ?)",
+      provider, uid, fresh, nowMillis(),
+    )
+    return one(sql, "SELECT player_id FROM identities WHERE provider = ? AND provider_uid = ?", provider, uid)
+      ?.get("player_id") as? String
+      ?: throw AuthorityError("internal", "the identity table rejected the insert.")
+  }
+
+  private fun newPlayerId(): String = js("crypto.randomUUID()") as String
 }
 
 // ── timeout adapter ────────────────────────────────────────────────────
@@ -377,6 +473,25 @@ class DoTimeoutDb(private val sql: dynamic) : TimeoutDb {
         "INSERT INTO timeout_counts (match_id, uid, count) VALUES (?, ?, ?) " +
           "ON CONFLICT(match_id, uid) DO UPDATE SET count = excluded.count",
         matchId, uid, count,
+      )
+    }
+
+    // (O-06 Step 4 / D8): the private inactivity document, mirroring
+    // AdminTimeoutDb's inactivity/{uid} shape. A corrupt row fails closed
+    // (failed-precondition via parseRowJson), never as "no document";
+    // an absent row is null — the trusted fresh-clock state. The write
+    // is a full replacement, never a merge (TimeoutDb.TimeoutTx contract).
+    override suspend fun readInactivity(matchId: String, uid: String): Map<String, Any?>? =
+      one(sql, "SELECT data FROM inactivity WHERE match_id = ? AND uid = ?", matchId, uid)?.let { row ->
+        parseRowJson(row["data"], "inactivity")
+      }
+
+    override fun writeInactivity(matchId: String, uid: String, fields: Map<String, Any?>) {
+      exec(
+        sql,
+        "INSERT INTO inactivity (match_id, uid, data) VALUES (?, ?, ?) " +
+          "ON CONFLICT(match_id, uid) DO UPDATE SET data = excluded.data",
+        matchId, uid, toJson(fields),
       )
     }
   }

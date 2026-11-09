@@ -12,6 +12,7 @@ import kotlin.js.json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -420,6 +421,221 @@ class DoStorageTest {
     assertEquals(1, profileOf(db, "u1")["rankedGamesPlayed"], "a replay must not double-count")
   }
 
+  /** Fresh in-memory database holding ONLY the shared (central) identity schema — the local stand-in for the shared D1. */
+  private fun freshCentralDb(): dynamic {
+    val db: dynamic = js("new (require('node:sqlite').DatabaseSync)(':memory:')")
+    db.exec(CENTRAL_SCHEMA)
+    return db
+  }
+
+  /** Reads the staged outbox rows, oldest matchId first. */
+  private fun outboxRows(db: dynamic): List<Map<String, Any?>> {
+    val stmt: dynamic = js("db.prepare('SELECT event_key, kind, match_id, uid, payload, occurred_at FROM match_outbox ORDER BY event_key')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all() as Array<dynamic>
+    return rows.map { row ->
+      @Suppress("UNCHECKED_CAST")
+      linkedMapOf<String, Any?>(
+        "event_key" to row.event_key as String,
+        "kind" to row.kind as String,
+        "match_id" to row.match_id as String,
+        "uid" to row.uid as String,
+        "payload" to parseJson(row.payload as String) as Map<String, Any?>,
+        "occurred_at" to (row.occurred_at as Number).toLong(),
+      )
+    }
+  }
+
+  private fun correctedLedgerRecord(matchId: String = "m1", settledBy: String = "u1"): Map<String, Any?> =
+    linkedMapOf(
+      "schemaVersion" to 1,
+      "matchId" to matchId,
+      "mode" to "RANKED",
+      "gameType" to "FULL",
+      "players" to listOf("u1", "u2", "u3", "u4"),
+      "outcomeKind" to SettlementLedger.OUTCOME_CORRECTED,
+      "corrected" to true,
+      "settledBy" to settledBy,
+      "appendedAt" to AuthoritySentinels.serverTimestamp(),
+    )
+
+  /**
+   * D3/D7 (Step 3): the audit leg stages ONE outbox row per append, keyed by
+   * the deterministic ledgerDocId — the DO's only ledger write. The sentinel
+   * is resolved at the adapter boundary, like every other authority write.
+   */
+  @Test
+  fun theLedgerAppendStagesOneOutboxRowKeyedByTheMatch() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+
+    adapter.appendLedger(correctedLedgerRecord())
+
+    val rows = outboxRows(db)
+    assertEquals(1, rows.size)
+    assertEquals("m1", rows[0]["event_key"])
+    assertEquals("rankedLedger", rows[0]["kind"])
+    assertEquals("m1", rows[0]["match_id"])
+    assertEquals("u1", rows[0]["uid"])
+    @Suppress("UNCHECKED_CAST")
+    assertEquals("CORRECTED", (rows[0]["payload"] as Map<String, Any?>)["outcomeKind"])
+    @Suppress("UNCHECKED_CAST")
+    assertTrue((rows[0]["payload"] as Map<String, Any?>)["appendedAt"] is Number, "the sentinel must be resolved at commit, not stored raw")
+  }
+
+  @Test
+  fun aFailedLedgerRecordUsesTheFailEventKey() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+
+    adapter.appendLedger(
+      linkedMapOf(
+        "schemaVersion" to 1,
+        "matchId" to "m1",
+        "players" to listOf("u1", "u2", "u3", "u4"),
+        "outcomeKind" to SettlementLedger.OUTCOME_FAILED,
+        "settledBy" to "u1",
+        "failureReason" to Settlement.Reason.HISTORY_CORRUPT,
+        "failureMessage" to "archive 3 is corrupt",
+        "appendedAt" to AuthoritySentinels.serverTimestamp(),
+      ),
+    )
+
+    val rows = outboxRows(db)
+    assertEquals(1, rows.size)
+    assertEquals("m1-fail-HISTORY_CORRUPT", rows[0]["event_key"])
+  }
+
+  @Test
+  fun appendingTheSameLedgerEventTwiceStagesOneRow() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+
+    adapter.appendLedger(correctedLedgerRecord())
+    adapter.appendLedger(correctedLedgerRecord())
+
+    assertEquals(1, outboxRows(db).size, "INSERT OR IGNORE dedupes on the event_key")
+  }
+
+  @Test
+  fun aLedgerRecordWithoutMatchIdStagesNothing() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+
+    adapter.appendLedger(linkedMapOf("outcomeKind" to SettlementLedger.OUTCOME_APPLIED, "settledBy" to "u1"))
+
+    assertEquals(0, outboxRows(db).size, "an unidentifiable ledger record is never staged")
+  }
+
+  /**
+   * The end-to-end pin for the S62 contract on the DO path: a settlement applies,
+   * appends exactly one ledger event, and a replay appends none. The claim
+   * remains the once-only record; the ledger rides best-effort behind it.
+   */
+  @Test
+  fun aConvergedMatchStagesOneLedgerEventAndAReplayStagesNone() = runTest {
+    val db = freshDb()
+    seedConvergedRound1(db)
+    seedProfiles(db)
+
+    val adapter = DoSettlementDb(sqlHandle(db))
+    settleOnce(adapter, "u1", settleData())
+    settleOnce(adapter, "u2", settleData())
+
+    val rows = outboxRows(db)
+    assertEquals(1, rows.size, "one settlement ⇒ one rankedLedger outbox row; the replay appends nothing")
+    assertEquals("m1", rows[0]["event_key"])
+    assertEquals("CORRECTED", (rows[0]["payload"] as Map<String, Any?>)["outcomeKind"])
+  }
+
+  /**
+   * The owner's exactly-once requirement, at the DO layer: a settlement
+   * applied through one adapter instance, then re-applied (duplicate request)
+   * and re-read through a FRESH adapter (simulated DO restart/eviction), can
+   * never count the match twice — the claim is the once-only record; RP,
+   * profiles, the claim and the outbox row are each applied exactly once.
+   */
+  @Test
+  fun aMatchSettledThenReReadByAFreshAdapterNeverDoubleCounts() = runTest {
+    val db = freshDb()
+    seedConvergedRound1(db)
+    seedProfiles(db)
+
+    // First instance (the live DO).
+    val first = settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    assertEquals(true, first["settled"])
+
+    // A completely fresh adapter over the SAME persisted store — what the
+    // DO answering after an eviction/restart sees.
+    val restarted = DoSettlementDb(sqlHandle(db))
+    val replay = settleOnce(restarted, "u1", settleData())
+
+    assertEquals(true, replay["replayed"])
+    assertEquals(1, claimCount(db), "a restart/redelivery must not write a second claim")
+    assertEquals(8, versionColumn(db), "a restart must not touch the document")
+    assertEquals(732, profileOf(db, "u1")["rp"], "a restart must not fold progression twice")
+    assertEquals(1, outboxRows(db).size, "a restart must not stage a second ledger event")
+  }
+
+  /** Counts identity rows in the given (central) store for assertions of the idempotent resolver. */
+  private fun identityRowCount(db: dynamic): Int {
+    val stmt: dynamic = js("db.prepare('SELECT COUNT(*) AS n FROM identities')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all() as Array<dynamic>
+    return (rows[0].n as Number).toInt()
+  }
+
+  @Test
+  fun identitiesResolverReturnsStableAndUniquePlayerIds() = runTest {
+    // The identities table lives in the SHARED store (D1 stand-in), never in a per-match DO.
+    val centralDb = freshCentralDb()
+    val centralSql = sqlHandle(centralDb)
+    val first = PlayerId.resolveOrCreate(centralSql, "u1")
+    val repeated = PlayerId.resolveOrCreate(centralSql, "u1")
+    val other = PlayerId.resolveOrCreate(centralSql, "u2")
+
+    assertEquals(first, repeated, "the resolver is stable for the same uid")
+    assertNotEquals(first, other, "different uids resolve to different player_ids")
+    assertEquals(2, identityRowCount(centralDb), "resolving the same uid twice writes one row, not two")
+  }
+
+  /**
+   * The owner's requirement, pinned as a test: two independent per-match DO
+   * databases (two different matches), ONE shared identities store. An identical
+   * uid settled through either match must land on ONE player_id — the per-match
+   * store never holds nor forks the mapping.
+   */
+  @Test
+  fun theSameUidResolvesToOnePlayerIdAcrossIndependentMatches() = runTest {
+    val centralDb = freshCentralDb()
+    val centralSql = sqlHandle(centralDb)
+
+    // Match A: open its own, independent per-match database.
+    val matchA = freshDb()
+    val resolvedInMatchA = PlayerId.resolveOrCreate(centralSql, "u1")
+
+    // Match B: a completely separate per-match database (as a second GameHost DO would have).
+    val matchB = freshDb()
+    val resolvedInMatchB = PlayerId.resolveOrCreate(centralSql, "u1")
+
+    assertEquals(resolvedInMatchA, resolvedInMatchB, "the same uid must resolve to ONE player_id across matches")
+    assertEquals(1, identityRowCount(centralDb), "two matches must not create two identity rows")
+  }
+
+  /**
+   * Regression guard for the design error we corrected: the per-match DO schema
+   * must never re-gain an `identities` table. Per-match storage is not allowed to
+   * be the source of truth for account identity.
+   */
+  @Test
+  fun perMatchStorageDoesNotOwnTheIdentityTable() = runTest {
+    val matchDb = freshDb()
+    val stmt: dynamic = js("matchDb.prepare(\"SELECT name FROM sqlite_master WHERE type='table' AND name='identities'\")")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all() as Array<dynamic>
+    assertEquals(0, rows.size, "the per-match DO schema must not contain an identities table")
+  }
+
   /**
    * A missing profile is not a settled table: the whole settlement fails
    * closed BEFORE any write — the match stays settleable once the account is
@@ -505,6 +721,149 @@ class DoStorageTest {
     adapter.transact { tx -> tx.writeTimeoutCount("m1", "u1", 1) }
     adapter.transact { tx -> tx.writeTimeoutCount("m1", "u1", 7) }
     assertEquals(7.0, (adapter.transact { tx -> tx.readTimeoutCount("m1", "u1") } as Number).toDouble())
+  }
+
+  // ── reclaim through REAL SQLite (O-06 Step 4 / D8) ─────────────────────
+
+  private fun seedInactivity(db: dynamic, matchId: String, uid: String, fields: Map<String, Any?>) {
+    val stmt: dynamic = js("db.prepare('INSERT INTO inactivity(match_id, uid, data) VALUES (?,?,?)')")
+    stmt.run(matchId, uid, toJson(fields))
+  }
+
+  private fun rawInactivity(db: dynamic, matchId: String = "m1", uid: String = "u1"): Map<String, Any?>? {
+    val stmt: dynamic = js("db.prepare('SELECT data FROM inactivity WHERE match_id = ? AND uid = ?')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all(matchId, uid) as Array<dynamic>
+    if (rows.isEmpty()) return null
+    @Suppress("UNCHECKED_CAST")
+    return parseJson(rows[0].data as String) as Map<String, Any?>
+  }
+
+  /** A match where seat p1 (u1) was borrowed in trick 0 and the trick has since finished (4 cards). */
+  private fun borrowedSeatDoc(): Map<String, Any?> = mutableMapOf(
+    "roomId" to "room-1",
+    "players" to listOf("u1", "u2", "u3", "u4"),
+    "status" to "playing",
+    "currentRound" to 1,
+    "seats" to timeoutSeats,
+    "version" to 1,
+    "cardLog" to listOf(
+      mapOf("seatId" to "p1", "round" to 1),
+      mapOf("seatId" to "p2", "round" to 1),
+      mapOf("seatId" to "p3", "round" to 1),
+      mapOf("seatId" to "p4", "round" to 1),
+    ),
+    "biddingLog" to emptyList<Map<String, Any?>>(),
+    "inactiveTakeovers" to mapOf(
+      "p1" to mapOf(
+        "takenOverAtMillis" to 10_000,
+        "roundAtTakeover" to 1,
+        "trickAtTakeover" to 0,
+      ),
+    ),
+  )
+
+  @Test
+  fun reclaimSucceedsWhenBorrowedAndTrickFinishedThroughRealSqlite() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", borrowedSeatDoc())
+    seedInactivity(
+      db, "m1", "u1",
+      mapOf("inactiveAccumulatedMillis" to 5_000, "inactiveWindowStartMillis" to null, "inactiveTakeoverCount" to 2),
+    )
+
+    val adapter = DoTimeoutDb(sqlHandle(db))
+    val response = reclaimOnce(adapter, "u1", json("matchId" to "m1"), DecisionClock { 20_000 })
+
+    assertEquals(true, response["reclaimed"])
+    assertEquals("p1", response["seatId"])
+
+    @Suppress("UNCHECKED_CAST")
+    val marker = rawMatch(db)["inactiveTakeovers"] as Map<String, Any?>
+    assertEquals(emptyMap<String, Any?>(), marker, "the reclaim must clear seat p1's borrowed marker")
+    assertEquals(2, versionColumn(db), "the reclaim write must bump version exactly once")
+
+    val inactivity = rawInactivity(db)
+    assertNotNull(inactivity)
+    assertEquals(0.0, (inactivity["inactiveAccumulatedMillis"] as Number).toDouble(), "the clock must be zeroed")
+    assertNull(inactivity["inactiveWindowStartMillis"])
+  }
+
+  @Test
+  fun theCarriedTakeoverCountSurvivesAReclaimThroughRealSqlite() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", borrowedSeatDoc())
+    seedInactivity(
+      db, "m1", "u1",
+      mapOf("inactiveAccumulatedMillis" to 5_000, "inactiveWindowStartMillis" to null, "inactiveTakeoverCount" to 3),
+    )
+
+    val adapter = DoTimeoutDb(sqlHandle(db))
+    val response = reclaimOnce(adapter, "u1", json("matchId" to "m1"), DecisionClock { 20_000 })
+
+    assertEquals(true, response["reclaimed"])
+    val inactivity = rawInactivity(db)
+    assertNotNull(inactivity)
+    assertEquals(3.0, (inactivity["inactiveTakeoverCount"] as Number).toDouble(), "the takeover count is carried, never reset")
+    // The baseline cursor: 1 round × 1_000_000 + 1 card for p1 × 1_000.
+    assertEquals(1_001_000.0, (inactivity["inactiveSeatActionCursor"] as Number).toDouble())
+  }
+
+  @Test
+  fun aReclaimedInactivityWritePersistsAcrossAFreshAdapter() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", borrowedSeatDoc())
+    seedInactivity(
+      db, "m1", "u1",
+      mapOf("inactiveAccumulatedMillis" to 5_000, "inactiveWindowStartMillis" to null, "inactiveTakeoverCount" to 2),
+    )
+
+    val first = DoTimeoutDb(sqlHandle(db))
+    reclaimOnce(first, "u1", json("matchId" to "m1"), DecisionClock { 20_000 })
+
+    // A completely fresh adapter over the SAME persisted store — what the
+    // DO answering after an eviction/restart sees.
+    val restarted = DoTimeoutDb(sqlHandle(db))
+    val reread = restarted.transact { tx -> tx.readInactivity("m1", "u1") }
+
+    assertNotNull(reread)
+    assertEquals(toJson(rawInactivity(db)), toJson(reread))
+    assertEquals(2.0, (reread["inactiveTakeoverCount"] as Number).toDouble())
+    assertEquals(0.0, (reread["inactiveAccumulatedMillis"] as Number).toDouble())
+  }
+
+  @Test
+  fun aMissingInactivityDocumentReadsAsAFreshClockThroughRealSqlite() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", borrowedSeatDoc())
+    // No inactivity row at all: the trusted first-window state, not a crash.
+
+    val adapter = DoTimeoutDb(sqlHandle(db))
+    val response = reclaimOnce(adapter, "u1", json("matchId" to "m1"), DecisionClock { 20_000 })
+
+    assertEquals(true, response["reclaimed"])
+    val inactivity = rawInactivity(db)
+    assertNotNull(inactivity, "the reclaim must still write the zeroed clock")
+    assertEquals(0.0, (inactivity["inactiveAccumulatedMillis"] as Number).toDouble())
+    assertNull(inactivity["inactiveTakeoverCount"], "a missing document carries no count — it reads as 0")
+  }
+
+  @Test
+  fun aCorruptInactivityDocumentFailsClosedAndWritesNothingThroughRealSqlite() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", borrowedSeatDoc())
+    val stmt: dynamic = js("db.prepare('INSERT INTO inactivity(match_id, uid, data) VALUES (?,?,?)')")
+    stmt.run("m1", "u1", "{corrupt")
+    val before = toJson(rawMatch(db))
+
+    val adapter = DoTimeoutDb(sqlHandle(db))
+    val error = assertFailsWith<AuthorityError> {
+      reclaimOnce(adapter, "u1", json("matchId" to "m1"), DecisionClock { 20_000 })
+    }
+
+    assertEquals("failed-precondition", error.code)
+    assertEquals(before, toJson(rawMatch(db)), "a corrupt inactivity doc must leave the document untouched")
+    assertEquals(1, versionColumn(db))
   }
 
   @Test
