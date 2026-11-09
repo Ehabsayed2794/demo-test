@@ -23,6 +23,7 @@ import com.estemshan.functions.DoSettlementDb
 import com.estemshan.functions.DoTimeoutDb
 import com.estemshan.functions.UnwiredSettlementDb
 import com.estemshan.functions.UnwiredTimeoutDb
+import com.estemshan.functions.reclaimOnce
 import com.estemshan.functions.resolveTimeoutOnce
 import com.estemshan.functions.settleOnce
 import com.estemshan.functions.toPlain
@@ -108,6 +109,35 @@ object WorkerApi {
           settleOnce(UnwiredSettlementDb, uid, data)
         } else {
           settleOnce(DoSettlementDb(sqlHandle), uid, data)
+        }
+      }
+    }
+
+  /**
+   * S73 Stage 2 seat reclaim (RD19). [sqlHandle] selects the storage; null
+   * fails closed via the unwired adapter. DO-RPC layer only: the public
+   * Worker callable manifest (manifest.js) deliberately still pins the
+   * V1 three — exposing reclaimInactiveSeat as a public callable is a
+   * separate deliberate contract change, not part of this wiring.
+   */
+  @JsName("reclaimInactiveSeat")
+  fun reclaimInactiveSeat(uid: String, data: dynamic, sqlHandle: dynamic): Promise<dynamic> =
+    ExportScope.promise {
+      guard {
+        if (isUnwired(sqlHandle)) {
+          reclaimOnce(
+            UnwiredTimeoutDb,
+            uid,
+            data,
+            DecisionClock { (js("Date.now()") as Double).toLong() },
+          )
+        } else {
+          reclaimOnce(
+            DoTimeoutDb(sqlHandle),
+            uid,
+            data,
+            DecisionClock { (js("Date.now()") as Double).toLong() },
+          )
         }
       }
     }

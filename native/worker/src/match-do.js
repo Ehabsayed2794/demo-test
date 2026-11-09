@@ -50,7 +50,8 @@ export class MatchDO extends DurableObject {
       }
       const isSettle = path === "/rpc/settle";
       const isTimeout = path === "/rpc/timeout";
-      if (!isSettle && !isTimeout) {
+      const isReclaim = path === "/rpc/reclaim";
+      if (!isSettle && !isTimeout && !isReclaim) {
         return jsonResponse(
           { error: { status: "NOT_FOUND", message: `No route for ${path}.` } },
           404,
@@ -91,7 +92,11 @@ export class MatchDO extends DurableObject {
         );
       }
 
-      const name = isSettle ? "settleMatch" : "resolveDecisionTimeout";
+      const name = isSettle
+        ? "settleMatch"
+        : isReclaim
+          ? "reclaimInactiveSeat"
+          : "resolveDecisionTimeout";
       if (!isValidMatchId(data.matchId)) {
         return jsonResponse(
           { error: { status: "INVALID_ARGUMENT", message: `${name}: matchId is required.` } },
@@ -118,7 +123,9 @@ export class MatchDO extends DurableObject {
 
       const result = isSettle
         ? await coreBundle.WorkerApi.settleMatch(uid, data, this.sql)
-        : await coreBundle.WorkerApi.resolveDecisionTimeout(uid, data, this.sql);
+        : isReclaim
+          ? await coreBundle.WorkerApi.reclaimInactiveSeat(uid, data, this.sql)
+          : await coreBundle.WorkerApi.resolveDecisionTimeout(uid, data, this.sql);
 
       // The ledger is staged inside the DO during the RPC (post-commit,
       // best-effort). Arm the drain alarm BEFORE responding so a wake-up is
