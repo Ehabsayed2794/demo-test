@@ -26,7 +26,61 @@
 | Estimate range | **1,626–2,812 engineering hours** (§5.5); roughly 203–352 person-days |
 | Stage 0 status | **NOT YET RUN.** All 13 experiments are engineering investigations, not results |
 | Runtime proposal | Cloudflare Workers + SQLite Durable Objects + D1 is a **PROPOSAL**, not an approved architecture (§5.7, O-06) |
-| Monetization | No billing, ads or IAP in the current baseline and no approved V1 monetization scope (O-09) |
+| Monetization | No billing, ads or IAP in the current baseline and no approved V1 monetization scope (O-09). **Superseded 2026-11-17 — see the pointer below.** |
+
+> **Pointer, 2026-11-17 (the Monetization row above, and the Monetization row in §5.1.2, are
+> left verbatim).** The owner approved the **cosmetic Shop and the full 3D character system as
+> V1 scope**: six base bodies × three heights, full customization, 3D in Lobby, both waiting
+> rooms, Final Standing, Shop and Profile, a 2D avatar elsewhere, four acquisition routes, a
+> 10-items-per-category cap, 10 outfits and resale at 10% of the reference Shop price.
+> **Authorities:** `docs/decisions/2026-11-17-shop-3d-character-v1-scope.md` (D6.1–D6.19) and
+> `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md`. **"Subscriptions, cosmetics, loot boxes" in
+> §5.1.2 is no longer correct for cosmetics** — subscriptions and loot boxes stay out. Ads stay
+> out (2026-10-28). **The §5.5.5 statement that monetization has no hours still stands, so the
+> 1,626–2,812 h total above is no longer a V1 total**; re-baselining is a separate task and this
+> pointer asserts no replacement number.
+
+> **Pointer, 2026-11-13 — RANKED IS OUT OF V1 (owner ruling; every Ranked statement in this plan
+> is left verbatim and is superseded for V1 scope).** V1 modes are **`ROOM` + `UNRANKED` only**.
+> Ranked — Auto-Match, the pool resolver, placement, RP, seasons, rank chip, the Ranked
+> surfaces — lands with a later, undated Ranked programme. `RANKED` stays a valid `mode` value
+> and no rule or code is deleted. **Read through that lens:** §5.1.1 ("any of the three modes…
+> Ranked results produced by an authority the client cannot forge"), §5.1.2 and §5.1.3 (RANKED
+> rows), the "27 surfaces" figure (the UI order of record is `docs/design/SCREEN_BY_SCREEN.md`),
+> §5.4 P7 / E7.3, and **E3 (Ranked runtime and settlement, 280–504 h)** — **mostly** Ranked
+> (E3.1–E3.4, E3.7, E3.8) — are **not V1 triggers**; **E3.5 (departure charges) and E3.6
+> (ROOM/UNRANKED four-report convergence) serve V1 modes** (see the V1-scope reading at the top of
+> §5.5.3). **E4 (128–224 h) and E5 (96–168 h) are also only partly Ranked** (Auto-Match, pool resolver, 2-minute fill, placement, seasons are Ranked; the ROOM/
+> UNRANKED takeover, bot-fill and departure rules and the stats accumulation are not, and the
+> nine stats are hidden from the V1 build by C6). **Which E4/E5 line items survive has not been
+> sorted** — that belongs to the re-baseline. This pointer asserts no replacement estimate. Authority:
+> `docs/decisions/2026-11-13-ranked-deferred-from-v1.md`.
+
+> **Pointer, 2026-11-09 — UI FIRST, BACKEND PAUSED (owner ruling; recorded in
+> `docs/design/SCREEN_BY_SCREEN.md`, left verbatim below).** PR #199, RP balance, seeding and D1
+> work are paused: **do not touch them.** The §5.4 phase order and the §5.10 sprint sequence
+> pre-date this ruling and are **not the current delivery order**; the active order is the
+> non-ranked spine in `docs/design/SCREEN_BY_SCREEN.md` (Match screen → Splash/Login → Lobby →
+> Rooms → Profile → Settings → states). The 2026-11-17 Shop needs a separate narrow exception
+> (X-2) before any Shop backend is built. **Open for confirmation:** the o06 commits dated
+> 2026-11-09 on `feat/o06-do-sqlite` (RP balance Phase 1, seasons snapshot, reclaim RPC) — the
+> ruling does not say whether they pre- or post-date the pause.
+
+> **Pointer, 2026-10-28 — V1 SHIPS WITHOUT ADS (owner ruling).** No ad SDK, no UMP consent flow,
+> no RevenueCat, no "Remove Ads" purchase in V1. **Every "ads" statement in this plan —
+> §5.1.1, §5.1.2 Monetization row, §5.5.5, §5.7.2 O-13, §5.9 — is superseded for V1**; ads move
+> to v1.1 (placement rule decided: interstitial between matches only, no rewarded video).
+> **In-app purchases are not removed**: they are V1 scope for cosmetics (2026-11-17). The store
+> listing must say "free to play", never "no ads, forever". Authority:
+> `docs/decisions/2026-10-28-v1-ships-without-ads.md`.
+
+> **Pointer, 2026-11-26 — status of this document.** The plan's body (baseline `7a7e65c`,
+> 2026-10-22) has **not** been re-baselined. The 2026-10-28, 2026-11-09, 2026-11-13 and
+> 2026-11-17 pointers above change V1 scope; the **1,626–2,812 h range is not a current V1
+> estimate**. Open owner items from the 2026-11-17 record (X-1…X-5, S-1…S-12 — notably **X-5:
+> Egypt Play-merchant payout eligibility is unverified and could remove the real-money route**)
+> are tracked in that record, not in §5.7.2. A re-baseline and a line-by-line pass over §5.3–§5.10
+> against the V1 = ROOM + UNRANKED + Shop scope are still owed.
 
 > **Pointer, 2026-10-30 (the "Stage 0 status" and "Runtime proposal" rows above are left
 > verbatim).** **E1–E7 have run** (locally; E7b is E7's rows leg) **and E12 has run in four of its
@@ -173,6 +227,10 @@ ship. §5.7 and §5.9 state where each sits instead of pretending it is settled.
 
 ### 5.1.1 Release definition
 
+> **Superseded in part (see the Document-control pointers):** V1 modes are `ROOM` + `UNRANKED`
+> only (2026-11-13), there are **no ads** (2026-10-28), and the cosmetic Shop with IAP is in
+> (2026-11-17). The sentence below is left verbatim as the original definition.
+
 **V1 is a production Android release of Estemshan that a stranger can install from Google Play,
 sign into, play a complete four-player match in any of the three modes, and return to without
 losing progress or being charged incorrectly — with Ranked results produced by an authority the
@@ -196,14 +254,14 @@ costs.
 
 | Area | In V1 | Explicitly out of V1 (see §5.7) |
 |---|---|---|
-| Game modes | ROOM (private), UNRANKED, RANKED | Tournaments, spectating, party play beyond the existing rank-down join gate, decay beyond the reset model |
+| Game modes | ROOM (private), UNRANKED, ~~RANKED~~ **(RANKED out of V1 — 2026-11-13)** | Tournaments, spectating, party play beyond the existing rank-down join gate, decay beyond the reset model |
 | Rules | FULL 18 rounds / fast 14–18; MINI 10 / fast 6–10; Normal and Classic calculation; Dash; Risk; With/Wazz; Sa'ayda; Super Call; General Pass; 13 Rule | Any new rule variant invented during implementation |
-| Ranked | 19 ranks, RP engine, placement, Auto-Match with bot fill, seasons, rank-down party gate | Public leaderboard (deferred by owner), cross-season ladders, decay beyond the documented reset |
+| Ranked | **DEFERRED OUT OF V1 (2026-11-13) — original text follows:** 19 ranks, RP engine, placement, Auto-Match with bot fill, seasons, rank-down party gate | Public leaderboard (deferred by owner), cross-season ladders, decay beyond the documented reset |
 | Statistics | Nine career statistics for all finished matches, including UNRANKED and ROOM | Per-mode stat filters beyond what the existing profile model stores |
 | Identity | Anonymous guest, email sign-up/sign-in, Google sign-in, anonymous→registered linking | Apple, phone auth, Google Play Games, other social login; account deletion (Q6 — deferred, store-policy risk accepted) |
 | Android | All 27 surfaces designed, implemented and wired on the fixed 932×430 landscape frame (D10); EN/AR with RTL | Tablet-specific layouts, Wear/TV |
 | Operations | Backup policy, recovery, rollback, incident runbook, $0 free-tier verification | 24/7 on-call, SLA, multi-region failover |
-| Monetization | Ads + in-app purchases (Play Billing) | Subscriptions, cosmetics, loot boxes; provider and verification design (§5.9, O-13) |
+| Monetization | **Cosmetic Shop + in-app purchases (Play Billing), V1 scope from 2026-11-17** — see the pointers in Document control. *Original text: "Ads + in-app purchases".* | **Ads (2026-10-28, moved to v1.1)**, subscriptions, loot boxes; verification design (§5.9) |
 | Voice | Push-to-talk in Rooms and the Waiting Room only — never Ranked | Voice in Ranked; recording; provider/transport unresolved (O-12) |
 | Platform | Google Play production release | iOS, web client, desktop |
 
@@ -271,7 +329,7 @@ disconnect replacement still records nothing (A7.4).
 | Constraint | Consequence for the plan |
 |---|---|
 | No Firebase/Google Cloud billing account, no Blaze plan, $0 marginal infrastructure runtime | Firebase Functions cannot be the V1 Ranked runtime as deployed today; any replacement must fit free tiers and be approved by ADR after Stage 0. Play Billing is permitted; store/service fees are not infrastructure costs and do not count against $0 (§5.9) |
-| Cloudflare Workers/DO/D1 is a proposal only | No implementation task may assume approval; Stage 0 is a gate, not a formality |
+| Cloudflare Workers/DO/D1 is a proposal only — **superseded 2026-10-30: DECIDED (O-06), Free plan, no paid subscription** | ~~No implementation task may assume approval~~ — approved for the Ranked runtime; still bound by the 2026-11-09 backend pause for any new backend work |
 | Android only | No shared web UI work; Compose is the only client |
 | Four players, one device each | No hot-seat or pass-and-play mode |
 | Arabic + English | Every user-visible string, including engine-produced text, must be localizable |
@@ -301,7 +359,21 @@ These are the criteria §5.8 turns into gates. Each is objectively checkable.
 | V1-C13 | Closed test with ≥12 testers opted in continuously for 14 days completed; production access granted; reviewer credentials work; Data safety declarations live | Play Console records |
 | V1-C14 | $0/free-tier feasibility measured and approved; backup ≥90%; rollback rehearsed; incident runbook exists; owner signs acceptance | Stage 0 E5/E6/E10/E12 + release checklist |
 
+> **V1-C reading, 2026-11-26 (criteria below left verbatim).** With Ranked deferred: **V1-C2, C5,
+> C6, C7, C10** and the Ranked halves of **C8, C9, C12, C14** guard Ranked and are **not V1
+> criteria**; **V1-C11's "27 surfaces"** is superseded by the non-ranked spine in
+> `docs/design/SCREEN_BY_SCREEN.md`; **V1-C13** (closed test) and the rest stand. **No criterion
+> yet covers the Shop, the 3D character system, IAP or the 2D avatar pipeline** — they are owed in
+> the re-baseline.
+
 ### 5.1.6 Top risks
+
+> **Risk reading, 2026-11-26.** R-02, R-03, R-04, R-09 and R-14 are Ranked-runtime risks and are
+> dormant while Ranked is deferred. **Proposed additions (not owner-approved; drawn from
+> `2026-11-17-shop-3d-character-v1-scope.md`):** **R-15** — Egypt Play-merchant payout eligibility
+> unverified (X-5): the real-money route may not ship. **R-16** — the 3D character programme is
+> unestimated and the owner has ruled "no time constraint" (2026-11-17): V1 has no date. **R-17** —
+> the Shop's money path and 10-item cap need a server, but the backend is paused (X-2).
 
 | ID | Risk | Likelihood | Impact | Mitigation | Owner |
 |---|---|---|---|---|---|
@@ -385,6 +457,16 @@ The other decisions shape or defer specific work; they do not stop the baseline 
 | Android surfaces | 27 identified: 4 implemented and wired, 7 partial, 7 design-only, 9 missing | `docs/UI_UX_ROADMAP.md`, `native/app` routes |
 | Navigation | 11 routes; `Routes.STANDINGS` is a dead preview | `native/app/src/main/java/com/estemshan/game/ui/Routes.kt` |
 
+> **Baseline staleness, 2026-11-26 (table above left verbatim; it describes `7a7e65c`, 2026-10-22).**
+> Counts have moved: the M0 re-baseline (2026-10-29, `ab7e8cb`) recorded **617 / 298 / 242 / 760 =
+> 1,917 tests** (engine / app / services / functions) against 473 / 183 / 189 / 516 here, and
+> V1-C3 still cites the old numbers. `firestore.rules` is **2,780 lines** in the working tree
+> (2,410 here, 2,695 at `9fc5e7b`). The google-services plugin is **still absent by design** (S3
+> comment in `native/app/build.gradle.kts`) — that row still holds. The 27-surface and "12 screens
+> reused" rows are superseded by ADR `0003-native-ui-rebuild`, `SCREEN_BY_SCREEN.md` and the
+> 2026-11-13 ruling. Not re-derived in this pass: the surface counts, route count, and the
+> per-row file/line citations in §5.2.2 (several were already stale as of `9fc5e7b`).
+
 ### 5.2.2 Implementation-gap audit
 
 Status vocabulary: **Implemented** (behaviour exists and is broadly correct), **Partial**
@@ -429,6 +511,12 @@ the closing epic and the evidence that closes the gap.
 | Statistics | `accumulateRankedStat` returns unchanged unless `mode == RANKED` and not placement (`RankedStats.kt:103`); `accumulateDepartureCharge` (`:151`) | `RankedStatsTest`, `RankedProfileTest` encode the Ranked-only gate | Nine career statistics for **all** finished matches, including ROOM/UNRANKED; counts and percentages over games played; only RANKED placement matches are excluded; **a human who left and did not return is counted in that player's own result column as Koz, not with the replacement bot's placement, and that match adds one to their Games Played (A7.5, A8.4 / Q38)** | INCORRECT — statistics are Ranked-only and placement-gated; ROOM/UNRANKED contribute nothing; **and there is no per-seat result override, so a bot-filled seat could hand the departed human the bot's placement or King (A7.5 forbids this)**; A8.4 settles the Games Played half | E5.1; exit evidence: T-19; sprint **S3/S6** | Settlement records (E3.3). **O-04 (A7.5 / Q34) and O-04b (A8.4 / Q38) are decided** — the match counts in the departed human's Games Played; remaining is the ROOM/UNRANKED writer → **S3/S6** |
 | Seasons | `NINETY_DAYS_MILLIS` (`SeasonResetRun.kt:80`); `MAX_RESET_PROFILES = 10_000` (`SeasonResetDb.kt:103`); scheduled sweep | `SeasonResetTest`, `SeasonResetRunTest`, `SeasonResetJobTest`, `SeasonResetDryRunEmulatorTest` | 90-day seasons, lazy reset, two-step reset, no bulk 10,000-profile sweep as the only mechanism | PARTIAL — bulk sweep caps at 10,000 and is not lazy per profile; reset races settlement | E5.2; exit evidence: T-19 + reset race tests | Statistics/profile store |
 
+> **Scope reading of table B, 2026-11-26 (rows left verbatim).** Under the 2026-11-13 ruling, the
+> rows **Ranked runtime, Seasons** and the Ranked halves of **Result settlement, Matchmaking** and
+> **Statistics** are deferred. **Departure charges** and **ROOM lifecycle** stay V1. The
+> "Statistics" gap (ROOM/UNRANKED contribute nothing) and the A7.5 per-seat override remain
+> real V1-adjacent code work, but the nine stats are hidden from the V1 build (C6).
+
 #### C. Android product, security, delivery and operations
 
 | Requirement / subsystem | Current implementation + code evidence | Existing tests + evidence | Approved target behaviour | Gap or contradiction | Proposed work | Dependencies / blockers |
@@ -467,6 +555,17 @@ is **not** part of this plan’s allowed changes.
 | D-15 | Current Rules is a 12-item summary, not the full rule set; coverage is uneven across areas | Current Rules (`:199-214`) | Use it as summary only; amendments and decisions govern detail | Note in rules index |
 | D-16 | A6.6/A6.7 “leave for **any reason**” reads as including a plain disconnect, and item 7 carried that wording | A6.6 (`:597`), A6.7 (`:598`), Current Rules item 7 (`:229`) | **A6.12 (owner, 2026-10-22):** a departure is a **voluntary** leave only; a non-voluntary disconnect or app close charges nothing; a reconnect inside the takeover window is never a departure; the 7th takeover and 15-timeout removal are not departures. **No charge value changes.** | **DONE in CANONICAL_RULES (2026-10-22)** — item 7 rewritten, A6.12 added, A5.1 pointer added. **O-03c, the residual it flagged, was closed the same day by A7.4 / Q33** (permanent replacement keeps its ratified charge: `UNRANKED` 2 Koz, `ROOM` none) |
 | D-17 | A5.1’s “`ROOM` is out of RD31 entirely” note says **neither** an explicit leave **nor** a 15-timeout removal in a room charges anything | A5.1 (`:496-498`) | **RESOLVED 2026-10-23 by A8.3 / Q37** — the 15-timeout ROOM cell is **1 Koz** (RANKED/UNRANKED keep 2). Three later rulings each repeal part of that sentence: a voluntary Room leave is **1 Koz** (Q14b/A6.6), the 7th takeover is **1 Koz** (A7.3), a voted permanent replacement is **no Koz** (A7.4). The A5.1 pointer carries all mode-scoped values verbatim and the superseded sentence stays on the page as history | **O-03d closed** — implementation is S5 |
+
+**Documentation defects added 2026-11-26 (rows above left verbatim):**
+
+| ID | Defect | Where | Binding resolution | Action |
+|---|---|---|---|---|
+| D-18 | The plan still defines V1 with Ranked, 3 modes, 27 surfaces | §5.1.1–§5.1.3, §5.4, E3–E5, E7.3, E8.3 | **Ranked deferred 2026-11-13** | Pointers added in Document control; a full rewrite belongs to the re-baseline |
+| D-19 | The plan still puts ads in V1 | §5.1.1, §5.1.2, §5.5.5, O-13, G8, §5.9 | **No ads in V1, 2026-10-28** | Pointers/notes added |
+| D-20 | D-08 and D-09 describe the runtime as unresolved | D-08, D-09 above | **O-06 decided 2026-10-30; ADR `0003-runtime-choice` ACCEPTED**; and Ranked is no longer launch-blocking | Historical; superseded |
+| D-21 | Two ADR files numbered `0003` | `docs/adr/` | Runtime ADR = `0003-runtime-choice`; UI ADR = `0003-native-ui-rebuild` | Pointer added to the UI ADR; no rename |
+| D-22 | `UI_UX_ROADMAP.md:33-34` says Ranked is launch-blocking (RD25) | Roadmap | 2026-11-13 ruling | Pointer added to the Roadmap |
+| D-23 | The 2026-10-31 retention ruling (**30 days after `finished_ms`**) is not recorded here; §5.6.5/O-10 say retention is "not specified" | §5.6.5, O-10 | `docs/decisions/2026-10-31-retention-window-30-days.md` — it fixes the **match-payload** window; whether it also settles O-10's deletion-retention scope is unconfirmed | Owner/engineer to confirm |
 
 ### 5.2.4 Reusable assets the plan keeps
 
@@ -514,7 +613,8 @@ Legend for expected values:
 - **Blocked** — the rule is unresolved; the test exists as a skipped placeholder tied to a §5.7
   decision. A blocked test may not be “made to pass” by choosing an answer in code. **No rule row in
   this plan is Blocked as of 2026-10-23** — the only remaining blocked item is the S8 purchase
-  verifier, which waits on the O-06 runtime, not on a rule.
+  verifier, which waits on the O-06 runtime, not on a rule. *(2026-11-26: O-06 is decided; S8
+  now waits on the Shop design, X-2 and X-5 — see the S8 pointer in §5.10.)*
 - **Fixture** — the value depends on a configuration constant (RP balance) and is asserted
   against the constant, not hard-coded as a rule.
 
@@ -994,12 +1094,32 @@ Every “all pass” row means **cancelled and consumed, cards dealt fresh into 
 | Android UI | T-14/T-16 UI rows, T-21 | Compose UI tests + manual device script |
 | Runtime parity | T-23 | Stage 0 harness (new, disposable) |
 
+> **V1-scope reading of the T-IDs (2026-11-26; classification added, rows above left verbatim).**
+> Scope = `ROOM` + `UNRANKED` + cosmetic Shop; Ranked deferred (2026-11-13).
+>
+> | T-IDs | V1 status |
+> |---|---|
+> | T-01…T-13, T-22, T-24, T-25 | **V1** — mode-independent engine rules |
+> | T-14 Vote Kick | **V1, UNRANKED half only** (not held in ROOM; the RANKED half is deferred) |
+> | T-15 departure matrix, T-16 disconnect/takeover | **V1 for the ROOM and UNRANKED rows**; RANKED rows deferred |
+> | T-17 ROOM/UNRANKED four-report convergence | **V1** |
+> | T-18 exactly-once settlement, T-19 seasons / placement / RP-gated stats | **Deferred** with Ranked. The all-mode stats *accumulation* in T-19 is not Ranked, but the V1 build hides the nine stats (C6) — whether it still ships in V1 is a re-baseline question |
+> | T-20 matchmaking | **Split:** Ranked Auto-Match / 2-min fill / 30 s vote / tier band deferred; the **UNRANKED shared pool** (4-min window, rank-blind, no vote — `2026-10-28-s71-unranked-owner-rulings.md`) is V1 |
+> | T-21 auth | **V1** for guest + email; the "guest cannot enter Ranked" row is moot; Google sign-in is an open owner decision (S02) |
+> | T-23 engine/server parity | **Deferred** (Ranked server runtime); the Stage 0 evidence stays valid as history |
+
 No V1 rule is “covered” by a documentation sentence alone. A rule without a passing test at the
 layer above remains an open gap in §5.8 G2.
 
 ## 5.4 Phases, milestones, dependencies and critical path
 
 ### 5.4.1 Approved delivery sequence
+
+> **Superseded 2026-11-09 (pointer; text below left verbatim):** the owner reversed this order to
+> **UI first, backend paused**, and on 2026-11-13 removed Ranked from V1. The §5.4.2 phases P3
+> (Ranked runtime) and the Ranked parts of P4/P5 are not V1 work, and P7 is no longer "27
+> surfaces after the API shape is frozen". The 5.4.5/5.4.6 dependency map and critical path
+> below therefore describe the pre-ruling plan, not the current one.
 
 The owner’s 2026-10-21 FINAL amendment fixes the order:
 
@@ -1389,6 +1509,31 @@ at 30 h/week, **54–94 weeks**. These are capacity arithmetic, not a schedule p
 
 ### 5.5.3 Epic detail
 
+> **V1-scope reading of the epics (2026-11-26; classification only — task rows and hours below are
+> left verbatim, and no hour is re-estimated). Scope = `ROOM` + `UNRANKED` + cosmetic Shop.**
+>
+> | Task(s) | V1 status |
+> |---|---|
+> | E0, E1 (Stage 0 largely run — see pointers), E2.1–E2.11, E9.1/E9.4–E9.6, E10, E11 | **V1** (E10/E11 need the Shop/IAP additions below) |
+> | E3.1–E3.4, E3.7, E3.8 | **Deferred** — Ranked runtime, authority, outbox, fault injection |
+> | **E3.5** departure charges / 7th takeover, **E3.6** four-report convergence + version gate | **V1** — they serve ROOM/UNRANKED (T-15, T-16, T-17). **Their listed dependency on E3.3 (Ranked settlement) must be cut or re-scoped**, because `Settlement.decide` returns `NoOp` for ROOM/UNRANKED today |
+> | E4.1, E4.2 | **Deferred** — Ranked Auto-Match, 2-min fill, 30 s vote |
+> | E4.3, E4.4, E4.5 | **V1** — takeover/ballot, ROOM lifecycle and bot-fill, in-match overlays |
+> | E5.1 | **V1 data path**, UI hidden (C6); E5.2, E5.3 (seasons, reset race) **deferred**; E5.4 (profile contract with nine stats + rank) **superseded** — V1 profile is name + 3D avatar |
+> | E6.1, E6.2, E6.4 | **V1** — but E6.2's Google sign-in is an **open owner decision** (S02); E6.3 "guest gate for Ranked" is **moot** |
+> | E7.1, E7.2, E7.4, E7.6 | **V1**; E7.3 (Ranked surfaces) and E7.5 (nine stats, S44 dropped) **deferred** |
+> | E8.1, E8.2, E8.4, E8.6, E8.7 | **V1**; E8.3 (Ranked screens) and E8.5 (nine stats) **deferred** |
+> | E9.2, E9.3 | Observability and backup for the Ranked runtime — **deferred** unless the Shop backend (X-2) needs them |
+>
+> **Missing from this plan entirely (no task rows):** the **UNRANKED server-created match / shared
+> pool** shipped as S71 (`docs/decisions/2026-10-28-s71-unranked-owner-rulings.md`; the plan mentions
+> S71 once); the **cosmetic Shop, 3D characters, 2D avatar pipeline and IAP** (see
+> `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md`); and the **E10 additions** for the IAP
+> declaration and Play-listing reconciliation (X-4). Also note **E7's assumption** — that existing
+> artboards are "reused as-is" and compliant — conflicts with ADR `0003-native-ui-rebuild` and
+> `SCREEN_BY_SCREEN.md` (no screen has a recorded approval; only S05 and S08 artboards are owner-
+> approved; the portrait/landscape conflict C1 was only resolved 2026-11-14 with a re-cut).
+
 #### E0 — Baseline and decisions (16–28 h)
 
 Goal: make the baseline reproducible and remove decision blockers from the critical path.
@@ -1728,6 +1873,17 @@ single longest external dependency.
 | F-19 | Duplicate report from one uid | uid repeated | Fake quorum | Dedupe by uid; one report per seat | T-17 duplicate | None |
 | F-20 | Corrupt local state or restore from backup | Checksum/validation | Wrong match resume | Validate against server; discard local if divergent; restore drill | E9 restore drill | Lost local-only ROOM state |
 
+> **V1-scope reading of the failure modes, 2026-11-26 (rows left verbatim).** With Ranked deferred,
+> **F-01…F-07, F-13, F-15, F-16** (quota, RP, settlement, season, version skew) and integrity
+> principles 1, 4, 5 and 6 guard the **Ranked/RP** path and are dormant; **F-08…F-12, F-14, F-17…
+> F-20** apply to ROOM/UNRANKED and stay V1. The "RANKED expected state" column of §5.6.4 is
+> deferred. **Proposed additions for the Shop (not approved; from the 2026-11-17 record, which
+> lists these as open S-items):** **F-21** duplicate real-money grant on retry/replay of one
+> `purchaseToken`; **F-22** refund or chargeback after resale, with no ruling on a negative balance
+> (S-5); **F-23** concurrent acquisitions racing the 10-items-per-category cap; **F-24** cosmetic
+> asset download/integrity failure leaving an owned item unrenderable. Only F-21 has a design (§5.9.2);
+> the others need an owner decision before a mitigation can be written.
+
 ### 5.6.3 Explicit trust statement
 
 > **A stored result is not automatically trustworthy.** For RANKED, trust comes from the server
@@ -1885,7 +2041,7 @@ default value in a rule or a test.
 | O-10 | Deletion retention (scope settled by Q44) | Q44 requires **full deletion** of the profile with **no anonymized substitute**, deferred from V1 by Q6. What survives a deletion for integrity (RP ledger, idempotency keys) and for how long still has no ruling | No V1 work while deletion is deferred, but the Data safety form must not describe a deletion behaviour the owner has not chosen | Post-V1 deletion work; store form |
 | O-11 | RP scaling rates | **The four base values are final (Q45): King +30, Second +15, Third −8, Koz −20.** The Mini multiplier and the tier-band scaling rates stay tunable pending a balance pass (RD4) | Ranked can ship on the base values; a later balance pass changes rates, not the four values | E2.9 follow-up, G3 |
 | O-12 | Voice provider, protocol and cost | Voice is **in V1 for Rooms and the Waiting Room and never in Ranked (Q42)**. No vendor, transport, moderation model, microphone-permission policy or hourly cost exists; Spark cannot host a media relay | A V1-scope feature with no design, no estimate and no provider; it is excluded from the 1,626–2,812 h baseline | E7 design, E8, release |
-| O-13 | Ads and consent provider | **Ads are in V1 (Q43)**; Play Billing covers IAP. No ad network, consent-management choice (GDPR/EEA) or placement policy exists | Ad SDK choice affects permissions, Data safety, privacy policy and the "no Firebase/Cloud billing link" constraint | E7, E10, G8 |
+| O-13 | Ads and consent provider | **SUPERSEDED 2026-10-28: ads are out of V1 (moved to v1.1) — no provider decision is needed for V1.** *Original text:* **Ads are in V1 (Q43)**; Play Billing covers IAP. No ad network, consent-management choice (GDPR/EEA) or placement policy exists | Ad SDK choice affects permissions, Data safety, privacy policy and the "no Firebase/Cloud billing link" constraint | E7, E10, G8 |
 | O-15 | Matchmaking band directionality (C-5) | O-07/A8.6 say shared pool and *more than one tier apart is never paired*. `isPoolEligible` (`MatchmakingPool.kt:82-91`) allows the **same tier or exactly one below**, never one above | Whether Gold↔Platinum pairs both ways is **settled** (the closure is in this row); the T-20 row asserts both directions. *Recommendation (not approved): symmetric absolute band.* **CLOSED 2026-10-28 (owner): (a) — symmetric, exactly one tier up or down, never two. Implemented in S56 (`tiersAreAdjacent`); `isPoolEligible` keeps its per-searcher direction. See `docs/decisions/2026-10-28-matchmaking-owner-rulings.md`.** | E4.1 later, T-20 |
 | O-16 | IAP / Stage 0 sequencing | Play Billing verification needs a backend. Spark cannot host it and Cloudflare is not approved (Q40). Do we run Stage 0 next, or keep IAP planned-but-blocked? | Decides whether S8 stays blocked or becomes the next work item. *Recommendation (not approved): keep blocked; run Stage 0 when the owner schedules it.* | S8, E1 scheduling |
 | O-17 | Sprint priority | Proposed order in §5.10: S1 → S2/S4 → S3 → S5/S6 → S7 → S8 | Re-ordering changes which behaviours land first but not the dependency edges, which hold regardless. *Recommendation (not approved): exactly this order; S1 first because S2 depends on its round progression.* | §5.10 |
@@ -1898,6 +2054,17 @@ replacement) → **A7.4 / Q33**; O-03d (ROOM 15-timeout) → **A8.3 / Q37**; O-0
 attribution) → **A7.5 / Q34**; O-04b (Games Played) → **A8.4 / Q38**; O-05 (Arabic rank/stat
 terminology) → **A8.5 / Q39 + Q52**; O-07 (pool vs band) → **A8.6 / Q41**; O-08 (voice) →
 **Q42**; O-09 (monetization) → **Q43**. Each is in §5.7.1 with its decision text.
+
+> **Register status, 2026-11-26 (rows above left verbatim).** **O-16** is stale: Stage 0 ran and
+> O-06 is decided (Cloudflare), so the premise "Cloudflare is not approved" no longer holds; S8's
+> blockers are now X-2, S-3…S-7 and X-5. **O-11** (RP rates) and **O-15** concern Ranked and are
+> dormant. **O-12 (voice)** is still V1 scope on paper, but `SCREEN_BY_SCREEN.md` (S35) and
+> `V1_ARTBOARD_PLAN.md` mark it "not in the first build" with no artboard — the plan and the design
+> programme disagree on whether voice ships in V1 and the owner has not reconciled them.
+> **New open owner items from 2026-11-17 are not in this table:** X-1 (Ranked Waiting Room), X-2
+> (Shop backend exception), X-3 (reopen S05 for the character stage and Shop entry), X-5 (Egypt
+> payout), S-1…S-12 (categories, economy, resale, renderer, height technique, Tripo). X-4 is a
+> release task. See `docs/decisions/2026-11-17-shop-3d-character-v1-scope.md`.
 
 None of the open rows has a default. Where the plan needed a value to keep writing, it used a
 **blocked test placeholder**, not a guess.
@@ -1946,6 +2113,12 @@ measured, not voted on.
 | ROOM/UNRANKED server authority | Later release; no committed project | Q24 |
 | Match history and seasonal trophies | Not in V1 | RD23; Q18 keeps only result/ledger/keys |
 | Tournaments, friends, spectating | Out of scope | §5.1.2 |
+
+> **Additions to this table, 2026-11-26 (owner rulings; table left verbatim):** **Ranked** —
+> mode, ladder, Auto-Match, placement, RP, seasons, rank chip (2026-11-13); **ads** (2026-10-28,
+> to v1.1); **Missions** (the Shop is in); **the nine career-statistics display** (C6); the
+> **Ranked Waiting Room surface** unless X-1 is resolved otherwise. Subscriptions and loot boxes
+> stay out.
 
 Voice and monetization are **not** in this table: Q42 and Q43 put both **in V1** scope. Neither has
 an estimate — voice is blocked on O-12 and purchase verification on O-06, with the ad provider under
@@ -2020,6 +2193,17 @@ Every gate has an owner, an evidence bundle and a named disqualifier. A failed g
 release; it is not averaged against passing gates.
 
 ### 5.8.2 Gate table
+
+> **Stale cells, noted 2026-11-26 (rows left verbatim):** **G6** says no runtime is approved and
+> Q40 does not approve Cloudflare — **O-06 was decided 2026-10-30 (Cloudflare Workers + DO + D1,
+> Free plan) and ADR `0003-runtime-choice` is ACCEPTED**; the gate's remaining question is
+> whether the Ranked runtime is a V1 gate at all (it is not, since 2026-11-13) and whether the
+> Shop backend (X-2) needs its own. **G1, G3, G4** (Stage 0 parity, RP integrity, settlement
+> recovery) guard Ranked and are **not V1 gates** while Ranked is deferred; G9's "old clients
+> blocked from Ranked" likewise. **G8** requires ads consent/disclosure — **ads are out of V1
+> (2026-10-28)**; it must instead cover the cosmetic IAP declaration and the Play listing
+> reconciliation (X-4). **G7** requires Google sign-in, which `SCREEN_BY_SCREEN.md` (S02) records
+> as an open owner decision, not a settled V1 requirement.
 
 | Gate | Question | Pass criteria | Evidence | Owner | Disqualifier |
 |---|---|---|---|---|---|
@@ -2122,6 +2306,10 @@ production week passes without an integrity incident or an unpatched P0 defect.
 
 ### 5.9.1 Scope and invariants
 
+> **2026-10-28 / 2026-11-17 / 2026-10-30:** ads are out of V1; IAP is in V1 for the cosmetic Shop;
+> and O-06 is decided (Cloudflare), so "blocked on an approved runtime" below is stale — the
+> remaining blocks are the purchase design, the Shop backend exception (X-2) and X-5.
+
 The owner put **ads and IAP in V1** and allowed **Play Billing** (Q43), with purchase verification
 designed server-side (Q49). Five invariants constrain every design decision here:
 
@@ -2157,6 +2345,14 @@ designed server-side (Q49). Five invariants constrain every design decision here
 cached receipt or an optimistic client state.
 
 ### 5.9.3 Hard blocker and cost treatment
+
+> **Stale, 2026-11-26 (text below left verbatim):** "Blocked on O-06 … Cloudflare … is not
+> approved" is superseded — **O-06 was decided 2026-10-30**. "Ads sit behind O-13" is superseded —
+> **ads are out of V1** (2026-10-28). §5.9.2 step 4 also names `subscriptionsv2`; **subscriptions
+> are out of V1**. The remaining blockers are the 2026-11-09 backend pause (exception X-2), the
+> Shop purchase/economy design and X-5. The Shop plan's §6.4 holds the proposed real-money flow;
+> it is a proposal, not approved. Note that step 3 (verify a **Firebase ID token**) must be
+> re-checked against the Cloudflare runtime and the D5 free-plan constraint before it is reused.
 
 **Blocked on O-06.** Steps 4–7 need a server that can hold a service-account secret and make outbound
 calls. Functions cannot deploy on Spark; Cloudflare Workers + DO + D1 is **not approved** (Q40).
@@ -2223,7 +2419,7 @@ S8 Play Billing verification ── BLOCKED on O-06 (no runtime approved)
 | S5 | O-03d ROOM 15-timeout = 1 Koz | S3 | PLANNED<br>**Pointer 2026-10-25 (partial, not complete):** the engine charge table for the 15-timeout path is on main via PR #154 (`77ec4e7`; branch commit `2d1abef`; 6 files, +331/-97; ancestor of `9fc5e7b`): `LeaveMatch.decideLeave(FIFTEEN_TIMEOUT)` returns `Koz1` for ROOM and `Koz2` for RANKED/UNRANKED. That PR did not touch `TimeoutResolution*.kt` or its tests (`git diff --name-status 77ec4e7^1 77ec4e7`), so the functions recording path and the rest of S5 stay open. Lane `a8` (`D:\worktrees\a8-s5-timeout-charge`, branch `agent/a8-s5-timeout-charge`) is IN FLIGHT at `9fc5e7b` with a functions-only scope (`native/functions/**`). |
 | S6 | O-04b ROOM bot fill: departed human Koz + Games Played; no bot attribution | S3 | PLANNED |
 | S7 | O-03b 7th takeover cancels an open ballot; fires during VOTE/WAIT | S5 | PLANNED |
-| S8 | Play Billing verification + entitlement ledger | O-06 approval | **BLOCKED** |
+| S8 | Play Billing verification + entitlement ledger | O-06 approval | **BLOCKED**<br>**Pointer 2026-11-26 (text left verbatim):** O-06 was decided 2026-10-30, so the runtime is no longer the block (O-16 note). S8 is now the **cosmetic-Shop IAP path** (2026-11-17) and is blocked by the 2026-11-09 backend pause (needs the narrow exception X-2), the unresolved purchase/economy design (S-3…S-7) and X-5 (Egypt payout eligibility). |
 | F1 v2 | Mixed declared-Dash + all-pass window is a valid General Pass — owner **RULED Option A 2026-10-24**: N dash answers of which exactly k are `true`, 0 ≤ k ≤ min(2, N−1), then N−k auction passes from distinct non-dashers (2N−k entries total, zero cards), under a STRICT two-Dash maximum (three declared → reject everywhere, never a silent clamp; a third attempt is ineffective and records `declaredDashCall = false`) | — | **IN FLIGHT on branch `agent/f1-dash-pass-general-pass`** (unpushed WIP — not merged, not accepted, not green). As of `88217a3` (2026-10-24) the ruled shape is refused or mis-recorded: `isCanonicalGeneralPassWindow` in `MatchShapes.kt` (requires every dash entry `declaredDashCall == false` and exactly 2N entries), the `isAllPassBiddingLog()` helper in `firestore.rules` (same 2N/all-declining shape) and MatchService's persisted-log write boundary, the `action.toLogEntry` call. The S2 **D2** cap fix must branch AFTER this, never in parallel (same `firestore.rules` region, same SHA pin).<br>**Pointer 2026-10-25 (supersedes the IN-FLIGHT status above; the text is left verbatim): MERGED as PR #157** (`3ee5b67`, branch `agent/f1-dash-pass-general-pass`; six branch commits `24783d7`, `a54bed8`, `dc96b9d`, `c5bb7b5`, `32b4ea5`, `2eae5df`; 13 files, +1172/-109; ancestor of `9fc5e7b`). On main: `firestore.rules`'s `isAllPassBiddingLog` dispatches `isAllDeclineWindow` (2N) or `isMixedPassWindow` (2N−k, k ≤ min(2, N−1), no declared dasher among the passers); services hold `generalPassWindowDefect` and the named `TOO_MANY_DASH_CALLS` reason; `MatchService` normalises an over-cap Dash attempt to a decline at the single persisted-log boundary; functions `TimeoutResolution` normalises the same write and refuses a >2-declared document before replay (`HISTORY_CORRUPT`); the app advances mixed windows and reports the named reason. Tests and the 2026-10-24 decision record were added; this docs pass ran none of them. |
 | Seat-count asymmetry | A 2- or 3-seat match can never archive a scored round: `firestore.rules` admits matches with 1–4 players (the seat ladder inside `isValidSeatMap`: `players.size() == 1` / `players.size() == 4`, `:521-527`) and lets `players` change mid-match (`isValidRoomUpdate`'s `affectedKeys().hasOnly` allow-list admits `players`, `:304`), yet in `isValidRoundArchiveCreate` the ORDINARY scored-archive branch still hardcodes `data.cardLog.size() == 52` (`:2041`), while the pass branch (the `isPassArchive` true-branch, which calls `isAllPassBiddingLog(data.biddingLog, data.round, parent.seats)`, `:2038-2040`) proves its window against the real seat count. `Settlement.replayTricks` (`13 * match.order.size`) and `TimeoutResolution.cardTotal` (`= 13 * seats`) already use 13 × seats; only the rules' scored path is hardcoded | — | **OPEN — needs its own story (owner-scoped); not started.** "The rules allow a 3-seat match" and "a 3-seat match can complete" are different claims; the second is false as of `88217a3` (2026-10-24).<br>**Pointer 2026-10-25:** still OPEN. The 52-card scored-archive clause is unchanged in `88217a3..9fc5e7b` (`git diff 88217a3 9fc5e7b -- firestore.rules` contains no `52`/`cardLog` line); at `9fc5e7b` it sits at line 2168 rather than the `:2041` baseline above because #157/#159 changed the file above it. Lane `a9` (`D:\worktrees\a9-rules-seat-count`, branch `agent/a9-rules-seat-count`) is IN FLIGHT at `9fc5e7b` with a rules-only scope: `firestore.rules`, `firestore.rules.sha256`, and rules tests under `tests/`. At the final read its worktree carries uncommitted edits to `firestore.rules` and `firestore.rules.sha256` plus an untracked `tests/rules-archive-seat-count.test.cjs`. No fix is merged. |
 | Q2d/Q2f shared-bottom placement | A bottom tie shares the last placement (and therefore Koz + last-place RP); an all-seat tie stays all-King; a shared Koz is never a Vote Kick target | — | **MERGED 2026-10-25 as PR #161** (`394e290`, branch `agent/a4-shared-koz`; commit `53918cc`; 6 files, +118/-19; ancestor of `9fc5e7b`). `placementRank` returns the numeric last rank (`totals.size`) for every tied-bottom seat unless all seats tie (then rank 1, all King); `uniqueKozSeat` still returns null for a shared bottom, so Q2e's unique-Koz Vote Kick target is unchanged. |
@@ -2232,6 +2428,10 @@ S8 Play Billing verification ── BLOCKED on O-06 (no runtime approved)
 > **Merged since PR #152 (re-derived 2026-10-25; all ten are ancestors of the `origin/main` remote-tracking ref `9fc5e7b`).** `git log --first-parent --oneline 88217a3..9fc5e7b` returns exactly ten merge commits, and `git log --first-parent --no-merges 88217a3..9fc5e7b` returns none — there are **no direct integration commits** in the range. In merge order: **#157** `3ee5b67` *F1 mixed Dash+all-pass General Pass* (13 files, +1172/-109); **#154** `77ec4e7` *Koz charge conformance — ROOM 15-timeout 1 Koz* (6 files, +331/-97); **#155** `ca09212` *S2-D1 offline Super Call* (4 files, +220/-6); **#156** `95808bd` *agent-ops docs: project-memory, Node policy, AGENTS rule, 2026-10-20 prompt package* (9 files, +1814); **#158** `50af795` *2026-10-24 A8.8 placement ruling, O-19/O-20 register rows, S1/S1b split* (3 files, +138); **#153** `6bbe3f1` *§5.10 status reconcile for PR #152 and citation cleanup* (1 file, +12/-3); **#159** `df15f0d` *S2-D2 rules extension-cap removal* (3 files, +106/-52); **#160** `3ce0ffe` *E6b S54 test KDoc correction* (1 file, +8/-5); **#161** `394e290` *Q2d/Q2f shared-bottom Koz* (6 files, +118/-19); **#162** `9fc5e7b` *A7.1 Dash+Risk* (4 files, +266/-10). Each count is `git diff --shortstat <merge>^1 <merge>`. Tests were added by #154/#155/#157/#159/#161/#162, but this docs pass ran none, so no green claim is made.
 >
 > **Rule citations at `9fc5e7b`.** #157 and #159 changed `firestore.rules`, so the "as of `88217a3`" line numbers above are stale (2,695 lines at `9fc5e7b`, blob `2ac419423f9035f7c995f4c2dec63fe33c20e73c`; the 52-card clause moved `:2041` → line 2168, and the `isValidSeatMap` seat ladder now sits at lines 518-524 (the function starts at 505). Read the named clause and enclosing function, not the number.
+
+> **Staleness, 2026-11-26.** Every Status cell above was last reconciled on **2026-10-25**
+> (`9fc5e7b`); S3, S5, S6 and S7 are recorded as PLANNED/partial as of that date and were **not
+> re-checked** in this pass. Re-derive them from `git log` before relying on them.
 
 **Estimate treatment.** S4–S7 re-sequence work already inside E2/E3/E4/E5 (T-11, T-15, T-16,
 T-19); their hours are **not double-counted**. S1–S3 are newly ruled behaviour with no dedicated

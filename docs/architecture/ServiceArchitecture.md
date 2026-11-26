@@ -100,6 +100,14 @@ Each service should be the **only** code path that touches its corresponding Fir
 
 ## InventoryService
 
+> **Amended 2026-11-17.** The cosmetic Shop is V1 scope, so `purchaseWithRealMoney` is now a
+> **required** path, not a deferred one, and the Firestore-era read-only shape below is not
+> sufficient: the 10-per-category cap, purchase verification and resale must be
+> server-authoritative (`docs/decisions/2026-11-17-shop-3d-character-v1-scope.md`;
+> `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md` §6). This is a **design** amendment only —
+> no service code, schema or configuration changed. The 2026-11-09 backend pause still applies;
+> the Shop needs an explicit narrow exception (X-2) before any of it is built.
+
 **Responsibility:** owns purchases/ownership, separate from `PlayerService`'s currency-balance concern.
 
 - `getInventory(uid) → Item[]`
