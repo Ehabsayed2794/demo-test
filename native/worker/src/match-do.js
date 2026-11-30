@@ -16,6 +16,11 @@ import { DurableObject } from "cloudflare:workers";
 import coreBundle from "../../authority-core/build/compileSync/js/main/productionExecutable/kotlin/authority-core.js";
 import { isValidMatchId, jsonResponse } from "./callable.js";
 import { drainOnce, outboxBackoff, DRAIN_BATCH_LIMIT } from "./d1-drain.js";
+import {
+  logDrainFailed,
+  logDrainSucceeded,
+  logDrainUnbound,
+} from "./logging.js";
 
 export class MatchDO extends DurableObject {
   constructor(ctx, env) {
@@ -182,7 +187,7 @@ export class MatchDO extends DurableObject {
     }
 
     if (!this.env || !this.env.DB) {
-      console.log(`S62_D1_UNBOUND undrained_rows=${this.outboxCount()}`);
+      logDrainUnbound(this.outboxCount());
       await this.armWithBackoff(attempts + 1);
       return;
     }
@@ -198,18 +203,19 @@ export class MatchDO extends DurableObject {
         await this.ctx.storage.put("outboxDrainAttempts", 0);
       }
       if (drained > 0) {
-        console.log(`S62_D1_DRAIN ranked_events_drained=${drained}`);
+        logDrainSucceeded(drained);
       }
       // The drain works on pages of DRAIN_BATCH_LIMIT; keep moving until empty.
       if (this.outboxCount() > 0) {
         await this.ctx.storage.setAlarm(Date.now() + 1000);
       }
-    } catch (error) {
+    } catch {
       const next = attempts + 1;
       await this.armWithBackoff(next);
-      // Owner ruling (2026-11-09): no raw error text in the log — a D1
-      // failure must never echo a uid/payload. Stage + attempt only.
-      console.log(`S62_D1_DRAIN_FAILED attempts=${next}`);
+      // Logging surface: attempt number only. The raw D1 error is never
+      // echoed — it may embed a uid, a payload or document contents (owner
+      // ruling 2026-11-09; checklist items 10 + 16).
+      logDrainFailed(next);
     }
   }
 
