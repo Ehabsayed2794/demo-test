@@ -267,7 +267,7 @@ class SettlementRpEmulatorTest {
       if (e.message == "expected a fail-closed denial") throw e
       e
     }
-    assertEquals("failed-precondition", thrown.asDynamic().code as String)
+    assertEquals("failed-precondition", (thrown as? AuthorityError)?.code)
     assertTrue(
       thrown.message?.contains(uids[3]) == true,
       "the denial must name the uid whose profile is missing, was: ${thrown.message}",
@@ -317,7 +317,7 @@ class SettlementRpEmulatorTest {
       if (e.message == "expected a fail-closed denial") throw e
       e
     }
-    assertEquals("failed-precondition", thrown.asDynamic().code as String)
+    assertEquals("failed-precondition", (thrown as? AuthorityError)?.code)
     assertTrue(
       thrown.message?.contains("non-numeric players/rp") == true,
       "the denial must name the corrupt field, was: ${thrown.message}",
