@@ -148,7 +148,8 @@ class DisconnectReplacementChargeTest {
   @Test
   fun noDoubleChargeWithS5S6S7AndNoSecondKoz() = runTest {
     // A disconnect-replaced uid that is ALSO named by an S5/S6/S7 removal lane:
-    // forced KOZ (departedUids) wins exactly once; no separate +2; no second koz.
+    // the ratified A7.4 +2 charge wins ONCE; a forced +1 KOZ must not replace
+    // it, and no second koz is added on top.
     val cases = mapOf(
       "leftUids" to listOf("u1"),
       "timeoutRemovedUids" to listOf("u1"),                       // S5
@@ -161,7 +162,7 @@ class DisconnectReplacementChargeTest {
       val db = StatefulDb(fields)
       settleOnce(db, "u1", settleData)
 
-      assertEquals(1, db.writeFor("u1")["rankedKozCount"], "$field + disconnectReplaced → one koz only")
+      assertEquals(2, db.writeFor("u1")["rankedKozCount"], "$field + disconnectReplaced → ratified +2 once")
       assertEquals(1, db.writeFor("u1")["rankedGamesPlayed"], "$field + disconnectReplaced → one game only")
       assertEquals(1, db.countProfileWrites("u1"), "$field + disconnectReplaced → one write")
     }

@@ -361,7 +361,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_identities_player ON identities(player_id)
  * Applied by the D1 provisioning milestone (owner-gated), never by the DO.
  * The drain resolves player_id inside the same batch (see
  * Stage0_O06_D3_D7_Design.md §2.1) so player_id is NOT NULL on every row.
- * `applied_at` is reserved for the post-D1 apply-leg milestone.
+ * `delta` is nullable because the D3/D7 drain stages rows without a balance
+ * delta; `applied_at` is reserved for the post-D1 apply-leg milestone. Keep
+ * this byte-compatible with worker/src/rp-apply.js and test/d1-drain.test.mjs.
  */
 internal const val D1_LEDGER_SCHEMA: String = """
 CREATE TABLE IF NOT EXISTS ranked_events (
@@ -369,7 +371,8 @@ CREATE TABLE IF NOT EXISTS ranked_events (
   kind        TEXT NOT NULL,
   match_id    TEXT NOT NULL,
   player_id   TEXT NOT NULL,
-  payload     TEXT NOT NULL,
+  delta       INTEGER,
+  payload     TEXT,
   occurred_at INTEGER NOT NULL,
   applied_at  INTEGER
 );

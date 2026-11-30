@@ -38,12 +38,15 @@ const CENTRAL_SCHEMA = `CREATE TABLE IF NOT EXISTS identities (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_identities_player ON identities(player_id);`;
 
+// Deliberate MIRROR of authority-core DoStorage.D1_LEDGER_SCHEMA and
+// src/rp-apply.js RANKED_EVENTS_SCHEMA — keep all three byte-compatible.
 const D1_LEDGER_SCHEMA = `CREATE TABLE IF NOT EXISTS ranked_events (
   event_key   TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,
   match_id    TEXT NOT NULL,
   player_id   TEXT NOT NULL,
-  payload     TEXT NOT NULL,
+  delta       INTEGER,
+  payload     TEXT,
   occurred_at INTEGER NOT NULL,
   applied_at  INTEGER
 );

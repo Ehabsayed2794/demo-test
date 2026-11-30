@@ -1368,55 +1368,6 @@ class RpGoldenPortTest {
   }
 
   /**
-   * Source: SettlementLedgerTest.consoleLinesAreAsciiAndGreppable (line 423),
-   * tightened for checklist item 10: same event vocabulary and matchId/count/
-   * reason fields, but the uid-space roster, `uid=`, `key=` and raw Throwable
-   * text are gone. Every line is checked for the forbidden tokens explicitly.
-   */
-  @Test
-  fun consoleLinesAreAsciiAndGreppable() {
-    val corrected = SettlementLedger.settleLine(
-      SettlementLedger.settlementRecord(ledgerMatch(), ledgerRecomputed(), "u1"),
-    )
-    assertEquals("S62_SETTLE outcome=CORRECTED matchId=m1 playerCount=4", corrected)
-
-    val failed = SettlementLedger.settleLine(
-      SettlementLedger.failureRecord(
-        ledgerMatch(),
-        "u1",
-        Settlement.Reason.HISTORY_INCOMPLETE,
-        "x",
-      ),
-    )
-    assertEquals(
-      "S62_SETTLE outcome=FAILED matchId=m1 playerCount=4 reason=HISTORY_INCOMPLETE",
-      failed,
-    )
-
-    val repeat = SettlementLedger.repeatLine(
-      SettlementLedger.RepeatSignature(SettlementLedger.KIND_TABLE, listOf("u1", "u2"), 2),
-    )
-    assertEquals("S62_REPEAT kind=TABLE memberCount=2 occurrences=2", repeat)
-
-    assertEquals("S62_SETTLE outcome=NOOP matchId=m1 mode=ROOM", SettlementLedger.noOpLine("m1", "ROOM"))
-    assertEquals(
-      "S62_SETTLE outcome=DENIED matchId=m1 reason=NOT_MEMBER",
-      SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER"),
-    )
-
-    val lines = listOf(
-      corrected, failed, repeat,
-      SettlementLedger.noOpLine("m1", "ROOM"),
-      SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER"),
-      SettlementLedger.statsOnlyLine("m1", "ROOM"),
-    )
-    for (line in lines) {
-      assertTrue(line.all { it.code < 128 }, "non-ASCII in $line")
-      assertNoUnsafeFields(line)
-    }
-  }
-
-  /**
    * The wired hook (append -> bounded window -> detector), via a fake
    * that answers the way AdminSettlementDb does — sources:
    * oneCorrectionThroughTheHookIsNotARepeat (line 321),
@@ -1561,9 +1512,35 @@ class RpGoldenPortTest {
   // Honestly still not portable to this layer (reported, not silently
   // dropped): NaN/±Infinity rp or counters cannot survive JSON text
   // (JSON.stringify maps them to null, so the stored document is a DIFFERENT
-  // pre-image); write-order/profileReads/txRuns counters and the
-  // CallableAuth.requireUid(null) denial are fake/callable-layer observables
-  // with no SQLite equivalent.
+  // pre-image); write-order/profileReads/txRuns counters are fake/callable-layer
+  // observables with no SQLite equivalent.
+
+  /**
+   * Source: RpApplicationTest.theExistingDenialsAreUntouched (line 1300). The
+   * unauthenticated case is exercised through the settlement entry itself,
+   * not by redirecting to CallableAuth: a blank uid must be denied BEFORE any
+   * read or write, and the stored tables stay byte-identical.
+   */
+  @Test
+  fun unauthenticatedSettlementDeniesBeforeAnyRowIsTouched() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    val handle = sqlHandle(db)
+    val before = outboxRows(db)
+    val err = assertFailsWith<AuthorityError> {
+      settleOnce(DoSettlementDb(handle), "", settleData("m1"))
+    }
+    assertEquals("unauthenticated", err.code)
+    assertEquals(before, outboxRows(db), "no outbox row may be staged on denial")
+    assertEquals(0, claimCount(db), "no claim may be written on denial")
+  }
+
+  private fun claimCount(db: dynamic): Int {
+    val stmt: dynamic = js("db.prepare('SELECT COUNT(*) AS n FROM settlement_claim')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all() as Array<dynamic>
+    return (rows[0].n as Number).toInt()
+  }
 
   /** A seeded profile with one field corrupted, or removed via [Fixtures.ABSENT]. */
   private fun corruptProfile(

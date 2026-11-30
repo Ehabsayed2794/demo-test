@@ -54,14 +54,18 @@ export const BALANCES_SCHEMA = `CREATE TABLE IF NOT EXISTS balances (
   updated_at           INTEGER NOT NULL
 );`;
 
+// Keep byte-compatible with authority-core DoStorage.D1_LEDGER_SCHEMA and the
+// mirror in test/d1-drain.test.mjs: the drain stages rows WITHOUT a delta and
+// the apply-leg fills applied_at later, so both columns are nullable.
 export const RANKED_EVENTS_SCHEMA = `CREATE TABLE IF NOT EXISTS ranked_events (
   event_key   TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,
-  player_id   TEXT NOT NULL,
   match_id    TEXT NOT NULL,
-  delta       INTEGER NOT NULL,
+  player_id   TEXT NOT NULL,
+  delta       INTEGER,
   payload     TEXT,
-  occurred_at INTEGER NOT NULL
+  occurred_at INTEGER NOT NULL,
+  applied_at  INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_ranked_events_player ON ranked_events(player_id);`;
 
