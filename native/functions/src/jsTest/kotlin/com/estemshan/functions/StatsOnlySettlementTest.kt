@@ -364,14 +364,18 @@ class StatsOnlySettlementTest {
   }
 
   /**
-   * `disconnectReplacedUids` is DELIBERATELY not consumed (A7.4: a
-   * permanently replaced disconnect keeps its own charge table — ROOM none,
-   * UNRANKED 2 Koz — and that consumer does not exist yet). u1's row keeps
-   * the seat's own placement (King), and no charge is invented: this pins
-   * the gap, not a rule.
+   * The A7.4 / Q33 production consumer is NOW WIRED: a permanently replaced
+   * disconnect's `disconnectReplacedUids` entry consumes
+   * `DisconnectVote.permanentCharge` inside the stats-only settlement — it is
+   * NOT a `departedUids` member, so it never forced KOZ and never folded the
+   * forced-KOZ override. u1's row in a ROOM holds the seat's own placement
+   * (King); ROOM's permanent charge is none, so no override and no invented
+   * charge — and for UNRANKED the same lane applies its OWN +2 Koz via
+   * `accumulateDepartureCharge`, exactly once (end-to-end coverage lives in
+   * [com.estemshan.functions.DisconnectReplacementChargeTest]).
    */
   @Test
-  fun disconnectReplacedUidsIsDeliberatelyNotForced() = runTest {
+  fun disconnectReplacedUidsConsumesItsOwnPermanentCharge() = runTest {
     val statsDb = db(roomMatch(disconnectReplacedUids = listOf("u1")))
     settleOnce(statsDb, "u1", SettlementFixtures.settleData("m1"))
 

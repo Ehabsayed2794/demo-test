@@ -166,6 +166,8 @@ Everything below this line describes the eventual full-gameplay shape this colle
 > real-money grants and 10% resale cannot be enforced by these rules. The proposed schema of
 > record is `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md` §6.2 — a **proposal only**, not
 > applied. Nothing in this document has been migrated or changed by that plan.
+> **3D-character update 2026-11-30:** the **3D character** system is **deferred to product
+> Version 2** per `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`; original retained.
 
 - **Purpose:** Owned cosmetics/items, separate from the currency *balance* (which lives on `players/{uid}` for single-read topbar rendering).
 - **Document ID:** `uid`.

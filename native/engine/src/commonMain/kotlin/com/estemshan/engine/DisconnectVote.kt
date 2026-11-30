@@ -70,12 +70,35 @@ object DisconnectVote {
    * `null` for [MatchMode.RANKED] — the entry does not exist: DEC-DISC-01 keeps the disconnect
    * vote out of Ranked entirely, so there is no replacement charge to look up there. Null is
    * not "no charge" — it is "no such path".
+   *
+   * **A6.12 / A7.4 / Q33 discriminator (no value change).** A permanent disconnect replacement
+   * is a NON-VOLUNTARY disconnect reaching [DisconnectVotePhase.REPLACED]: its nature is
+   * [permanentReplacementNature] = [LeaveNature.AUTOMATIC_REMOVAL], NOT a voluntary leave and
+   * NOT a [LeaveReason], NOT a departure, and it keeps THIS own ratified charge (reading (ii)
+   * of A6.12's O-03c note, closed by A7.4): "a disconnect or app close that is not a voluntary
+   * departure charges nothing" means no *leave* penalty is added on top — it does not cancel
+   * this separate consequence. The charge is NOT additionally charged as a leave and NOT
+   * double-applied for one removal event (no replay; A8.2/Q36 kills any open ballot; the
+   * separate reclaimable-while-waiting states [DisconnectVotePhase.HOLD] / [DisconnectVotePhase.VOTE]
+   * / [DisconnectVotePhase.WAIT] and a reconnect while reclaimable are [LeaveNature.NOT_A_DEPARTURE],
+   * not this). `UNRANKED` 2 Koz, `ROOM` no Koz, `RANKED` no vote. Values unchanged.
    */
   fun permanentCharge(mode: MatchMode): DisconnectVoteCharge? = when (mode) {
     MatchMode.UNRANKED -> DisconnectVoteCharge.KOZ2
     MatchMode.ROOM -> DisconnectVoteCharge.NONE
     MatchMode.RANKED -> null
   }
+
+  /**
+   * S74 permanent disconnect replacement's discriminator (A6.12; A7.4 / Q33):
+   * [LeaveNature.AUTOMATIC_REMOVAL], NOT a voluntary leave and NOT a
+   * [LeaveReason], NOT a departure, keeps its own charge ([permanentCharge]),
+   * never additionally charged as a leave, no double on one removal event.
+   * The triggering disconnect is [LeaveNature.NON_VOLUNTARY_DISCONNECT]; no
+   * leave penalty is added on top; no value change. Exposed so callers can
+   * `when`-match on [LeaveNature] uniformly with [LeaveReason.nature].
+   */
+  val permanentReplacementNature: LeaveNature = LeaveNature.AUTOMATIC_REMOVAL
 }
 
 /** S74 ballot — the one question: continue with the configured bot, or wait for the player? */

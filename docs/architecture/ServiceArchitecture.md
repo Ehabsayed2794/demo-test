@@ -107,6 +107,9 @@ Each service should be the **only** code path that touches its corresponding Fir
 > `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md` §6). This is a **design** amendment only —
 > no service code, schema or configuration changed. The 2026-11-09 backend pause still applies;
 > the Shop needs an explicit narrow exception (X-2) before any of it is built.
+> **3D-character update 2026-11-30:** the **3D character** system referenced above is
+> **deferred to product Version 2** per `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`;
+> any 3D-related Shop work inherits that deferral. Original retained.
 
 **Responsibility:** owns purchases/ownership, separate from `PlayerService`'s currency-balance concern.
 

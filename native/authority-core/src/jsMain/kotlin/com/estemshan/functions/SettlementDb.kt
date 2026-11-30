@@ -1,6 +1,8 @@
 package com.estemshan.functions
 
+import com.estemshan.engine.DisconnectVote
 import com.estemshan.engine.GameType
+import com.estemshan.engine.KozCharge
 import com.estemshan.engine.LadderRank
 import com.estemshan.engine.MatchMode
 import com.estemshan.engine.MatchOutcome
@@ -10,7 +12,11 @@ import com.estemshan.engine.RankedStats
 import com.estemshan.engine.RpMatchInput
 import com.estemshan.functions.Settlement.ConvergedMatch
 import com.estemshan.functions.Settlement.SettleDecision
+import com.estemshan.engine.accumulateDepartureCharge
 import com.estemshan.engine.accumulateRankedStat
+import com.estemshan.engine.chargesNothingAsLeave
+import com.estemshan.engine.isVoluntaryDeparture
+import com.estemshan.engine.toKozCharge
 import com.estemshan.engine.applyDemotionShield
 import com.estemshan.engine.finalRpDelta
 import com.estemshan.engine.ladderRankOf
@@ -1062,11 +1068,26 @@ suspend fun settleOnce(db: SettlementDb, uid: String, data: Any?): Map<String, A
  * finished as King (A7.5). The fold is the engine's own
  * [accumulateRankedStat]: Games Played +1 and exactly one outcome counter,
  * unchanged for a placement profile (RD10). The forced KOZ is the ONLY
- * record for a departed human here — no departure charge is also folded, or
- * the same departure would count twice. This is a cross-task contract: a
- * later S5/S7 charge consumer must NOT add a second Koz for a departure this
- * path already forced to KOZ; the separate departure-charge mechanism stays
- * unconsumed for ROOM/UNRANKED until that integration is designed.
+ * record for a departed human here — no departure charge is also folded for
+ * a seat in `departedUids`, or the same removal would count twice. S5/S7's
+ * persisted `timeoutRemovedCharges` / `takeoverRemovedCharges` amount maps
+ * are recorded evidence and are NOT folded into another Koz; this is a
+ * cross-task contract: no consumer may add a second Koz for a removal this
+ * path already forced to KOZ.
+ *
+ * ONE separate lane rides the same transaction on top of that untouched
+ * S5/S6/S7 handling: S74 `disconnectReplacedUids`, a SEPARATE A7.4 charge
+ * table disjoint from `departedUids`. A permanently replaced disconnect
+ * records its own ratified charge — [DisconnectVote.permanentCharge]
+ * (UNRANKED → Koz2, ROOM → none, RANKED holds no vote; null/no-charge
+ * leaves the ordinary fold untouched) — applied EXACTLY ONCE through the
+ * engine's own [accumulateDepartureCharge], NOT forced KOZ, NOT a second
+ * Koz, NOT added for a seat already in `departedUids`, and the seat's
+ * ordinary outcome is not also folded for it (A5.1 no-double-record).
+ * Exactly-once + replay-safe via the same claim; no RP for ROOM/UNRANKED;
+ * pure-bot seats write nothing; a missing profile fails closed. No profile
+ * write is added and no new field is written — still exactly the five
+ * counters.
  *
  * The response is the executed shape with `settled: true` and NO `you`
  * (counters only, never RP); the claim records an EMPTY movements map, so a
@@ -1149,12 +1170,62 @@ private suspend fun settleStatsOnly(
       claimedWinners = claimedWinners,
     )
     val response = executedResponse(executed, matchId)
+    // S74 / A7.4 (Q33): `disconnectReplacedUids` is a SEPARATE charge table,
+    // disjoint from [Settlement.ConvergedMatch.departedUids]. A permanently
+    // replaced disconnect records its own ratified charge
+    // ([DisconnectVote.permanentCharge]: UNRANKED → Koz2, ROOM → none, RANKED
+    // holds no vote) applied EXACTLY ONCE here, inside the same once-only
+    // transaction, and is NOT forced KOZ and NOT a second koz on a seat
+    // already in `departedUids`. S5/S7's recorded `timeoutRemovedCharges` /
+    // `takeoverRemovedCharges` amounts are NOT folded here — the forced KOZ
+    // for those `departedUids` members is already the only koz record, so a
+    // second koz can never be added. Pure-bot seats (uid not in `players`)
+    // are never in `seated`, and a missing profile already failed closed
+    // before any write. No RP for ROOM/UNRANKED; only the five counters move.
+    val disconnectReplacedUids = Settlement
+      .parseUidList(fields[com.estemshan.engine.DisconnectVoteState.REPLACED_UIDS_FIELD])
+      .toSet()
+    val departedUids = parsed.departedUids
     seated.forEach { seat ->
       val placement = placementOutcome(claimedScores, seat.seat)
       // A7.5: a departed human is KOZ whatever the seat's bot finished as —
       // the placement is overridden, never mixed with it.
-      val outcome = if (seat.uid in parsed.departedUids) MatchOutcome.KOZ else placement
-      val stats = accumulateRankedStat(seat.stats, outcome, seat.profile, parsed.mode)
+      val forcedDeparted = seat.uid in departedUids
+      val stats = if (forcedDeparted) {
+        accumulateRankedStat(seat.stats, MatchOutcome.KOZ, seat.profile, parsed.mode)
+      } else {
+        // The disconnect-replacement charge IS the departed player's
+        // individual match result (A5.1 no-double-record), so the ordinary
+        // outcome fold is NOT also applied to this seat; when no charge
+        // applies (ROOM no-koz / no such vote) the ordinary fold stands.
+        //
+        // Agent 2 discriminator (read-only; native/engine untouched): a
+        // permanent disconnect replacement's nature is
+        // [DisconnectVote.permanentReplacementNature] =
+        // [com.estemshan.engine.LeaveNature.AUTOMATIC_REMOVAL] — NOT a
+        // voluntary leave (so no leave penalty is added on top), NOT a
+        // [com.estemshan.engine.LeaveReason] (own table, never
+        // [com.estemshan.engine.LeaveMatch.decideLeave]), NOT a `departedUids`
+        // member, NOT forced KOZ, and NOT double-charged on one removal
+        // event; its OWN charge is exactly [DisconnectVote.permanentCharge].
+        // The `!forcedDeparted` arm above plus the `disconnectReplacedUids`
+        // / `departedUids` disjointness keeps this lane from ever adding a
+        // second koz to a S5/S6/S7 removal.
+        val replacementNature = DisconnectVote.permanentReplacementNature
+        val ownChargeOnly =
+          !replacementNature.isVoluntaryDeparture && replacementNature.chargesNothingAsLeave
+        val disconnectCharge: KozCharge? =
+          if (ownChargeOnly && seat.uid in disconnectReplacedUids) {
+            DisconnectVote.permanentCharge(parsed.mode)?.toKozCharge()
+          } else {
+            null
+          }
+        if (disconnectCharge != null && disconnectCharge != KozCharge.None) {
+          accumulateDepartureCharge(seat.stats, seat.profile, parsed.mode, disconnectCharge)
+        } else {
+          accumulateRankedStat(seat.stats, placement, seat.profile, parsed.mode)
+        }
+      }
       tx.writeProfile(
         seat.uid,
         linkedMapOf(
