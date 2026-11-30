@@ -1367,16 +1367,18 @@ class RpGoldenPortTest {
     )
   }
 
-  /** Source: SettlementLedgerTest.consoleLinesAreAsciiAndGreppable (line 423). */
+  /**
+   * Source: SettlementLedgerTest.consoleLinesAreAsciiAndGreppable (line 423),
+   * tightened for checklist item 10: same event vocabulary and matchId/count/
+   * reason fields, but the uid-space roster, `uid=`, `key=` and raw Throwable
+   * text are gone. Every line is checked for the forbidden tokens explicitly.
+   */
   @Test
   fun consoleLinesAreAsciiAndGreppable() {
     val corrected = SettlementLedger.settleLine(
       SettlementLedger.settlementRecord(ledgerMatch(), ledgerRecomputed(), "u1"),
     )
-    assertTrue(
-      corrected.startsWith("S62_SETTLE outcome=CORRECTED matchId=m1 players=u1,u2,u3,u4"),
-      "was $corrected",
-    )
+    assertEquals("S62_SETTLE outcome=CORRECTED matchId=m1 playerCount=4", corrected)
 
     val failed = SettlementLedger.settleLine(
       SettlementLedger.failureRecord(
@@ -1386,26 +1388,31 @@ class RpGoldenPortTest {
         "x",
       ),
     )
-    assertTrue(
-      failed.startsWith(
-        "S62_SETTLE outcome=FAILED matchId=m1 players=u1,u2,u3,u4 reason=HISTORY_INCOMPLETE",
-      ),
-      "was $failed",
+    assertEquals(
+      "S62_SETTLE outcome=FAILED matchId=m1 playerCount=4 reason=HISTORY_INCOMPLETE",
+      failed,
     )
 
     val repeat = SettlementLedger.repeatLine(
       SettlementLedger.RepeatSignature(SettlementLedger.KIND_TABLE, listOf("u1", "u2"), 2),
     )
-    assertEquals("S62_REPEAT kind=TABLE key=u1+u2 occurrences=2", repeat)
+    assertEquals("S62_REPEAT kind=TABLE memberCount=2 occurrences=2", repeat)
 
     assertEquals("S62_SETTLE outcome=NOOP matchId=m1 mode=ROOM", SettlementLedger.noOpLine("m1", "ROOM"))
     assertEquals(
-      "S62_SETTLE outcome=DENIED matchId=m1 uid=u9 reason=NOT_MEMBER",
+      "S62_SETTLE outcome=DENIED matchId=m1 reason=NOT_MEMBER",
       SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER"),
     )
 
-    for (line in listOf(corrected, failed, repeat)) {
+    val lines = listOf(
+      corrected, failed, repeat,
+      SettlementLedger.noOpLine("m1", "ROOM"),
+      SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER"),
+      SettlementLedger.statsOnlyLine("m1", "ROOM"),
+    )
+    for (line in lines) {
       assertTrue(line.all { it.code < 128 }, "non-ASCII in $line")
+      assertNoUnsafeFields(line)
     }
   }
 
@@ -1427,6 +1434,7 @@ class RpGoldenPortTest {
     val appends = mutableListOf<Map<String, Any?>>()
     var windowReads = 0
     var windowThrows = false
+    var appendThrows = false
 
     override suspend fun readMatch(matchId: String): Map<String, Any?>? = null
 
@@ -1436,12 +1444,13 @@ class RpGoldenPortTest {
       throw IllegalStateException("the ledger hook never transacts")
 
     override suspend fun appendLedger(record: Map<String, Any?>) {
+      if (appendThrows) throw IllegalStateException("SECRET-RAW-ERROR-append")
       appends.add(record)
     }
 
     override suspend fun readCorrectionWindow(): List<Map<String, Any?>> {
       windowReads++
-      if (windowThrows) throw IllegalStateException("ledger window failed (test)")
+      if (windowThrows) throw IllegalStateException("SECRET-RAW-ERROR-window")
       return appends.filter { it["outcomeKind"] == SettlementLedger.OUTCOME_CORRECTED }.reversed()
     }
   }
@@ -1537,5 +1546,536 @@ class RpGoldenPortTest {
     db.windowThrows = true
     assertEquals(emptyList(), SettlementLedger.recordSettlement(db, ledgerMatch(), ledgerRecomputed(), "u1"))
     assertEquals(1, db.appends.size)
+  }
+
+  // ══ Section 4: remaining RpApplicationTest goldens over real SQLite ═══
+  //
+  // Step 5 gap-closure. Sections 1-2 already pin 37 of RpApplicationTest's 55
+  // goldens and Section 3 pins all 18 SettlementLedgerTest goldens; this
+  // section adds ONLY cases that had no authority-core anchor: explicit-null
+  // rp vs absent rp, redelivery, fail-closed field corruption, UNRANKED's
+  // stored five-field write, and the three replay-slice variants. Every case
+  // goes through DoSettlementDb over node:sqlite and asserts on stored rows —
+  // no fake, no new writer, no new schema column.
+  //
+  // Honestly still not portable to this layer (reported, not silently
+  // dropped): NaN/±Infinity rp or counters cannot survive JSON text
+  // (JSON.stringify maps them to null, so the stored document is a DIFFERENT
+  // pre-image); write-order/profileReads/txRuns counters and the
+  // CallableAuth.requireUid(null) denial are fake/callable-layer observables
+  // with no SQLite equivalent.
+
+  /** A seeded profile with one field corrupted, or removed via [Fixtures.ABSENT]. */
+  private fun corruptProfile(
+    uid: String,
+    field: String,
+    value: Any?,
+    baseRp: Int? = 690,
+    extra: Map<String, Any?> = emptyMap(),
+  ): Map<String, Any?> {
+    val doc = LinkedHashMap(rpProfile(uid, baseRp))
+    for ((key, v) in extra) if (v === Fixtures.ABSENT) doc.remove(key) else doc[key] = v
+    if (value === Fixtures.ABSENT) doc.remove(field) else doc[field] = value
+    return doc
+  }
+
+  /** Converged match + four profiles, with u3 replaced by the corrupted document. */
+  private fun seedWithCorruptU3(db: dynamic, corruptU3: Map<String, Any?>): Map<String, Map<String, Any?>> {
+    val seeds = mapOf(
+      "u1" to rpProfile("u1", 690),
+      "u2" to rpProfile("u2", 690),
+      "u3" to corruptU3,
+      "u4" to rpProfile("u4", 690),
+    )
+    seedConverged(db)
+    seedProfiles(db, seeds)
+    return seeds
+  }
+
+  /**
+   * The whole-table fail-closed observable over real SQLite: the named
+   * AuthorityError, no claim, no outbox row, and EVERY stored profile row
+   * byte-identical to its pre-match document (the half a fake counter could
+   * not see).
+   */
+  private suspend fun expectWholeTableFailClosed(
+    db: dynamic,
+    seeds: Map<String, Map<String, Any?>>,
+    vararg fragments: String,
+  ) {
+    val error = assertFailsWith<AuthorityError> {
+      settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    }
+    assertEquals("failed-precondition", error.code)
+    for (fragment in fragments) {
+      assertTrue(error.message?.contains(fragment) == true, "expected '$fragment' in: ${error.message}")
+    }
+    assertEquals(0, claimCount(db), "a refused settlement leaves no claim")
+    assertEquals(0, outboxRows(db).size, "a refused settlement stages no ledger row")
+    for ((uid, doc) in seeds) {
+      assertEquals(normalize(doc), normalize(profileOf(db, uid)), "profile '$uid' must be untouched")
+    }
+  }
+
+  /** Replays a raw claim carrying [movements] (null = legacy claim with no key). */
+  private suspend fun replayWithMovements(
+    db: dynamic,
+    movements: Map<String, Map<String, Any?>>?,
+    caller: String = "u1",
+  ): Map<String, Any?> {
+    val golden = mapOf("p1" to 25, "p2" to -11, "p3" to 12, "p4" to 14)
+    val recorded = linkedMapOf<String, Any?>(
+      "ok" to true, "settled" to true, "replayed" to false,
+      "matchId" to "m1", "corrected" to false,
+      "finalScores" to golden, "winnerIds" to listOf("p1"),
+      "claimedScores" to golden, "claimedWinners" to listOf("p1"), "rounds" to 1,
+    )
+    val claim = linkedMapOf<String, Any?>("settledBy" to "u1", "outcome" to recorded)
+    if (movements != null) claim["movements"] = movements
+    insertClaimRaw(db, "m1", toJson(claim))
+    return settleOnce(DoSettlementDb(sqlHandle(db)), caller, settleData())
+  }
+
+  /** Source: RpApplicationTest.anExplicitZeroRpMatchesAnAbsentOne (line 392). */
+  @Test
+  fun anExplicitZeroRpMatchesAnAbsentRpOverRealSqlite() = runTest {
+    val zeroDb = freshDb()
+    seedConverged(zeroDb)
+    seedProfiles(zeroDb, uniformProfiles(0))
+    val absentDb = freshDb()
+    seedConverged(absentDb)
+    seedProfiles(absentDb, uniformProfiles(null))
+
+    val onZero = settleOnce(DoSettlementDb(sqlHandle(zeroDb)), "u1", settleData())
+    val onAbsent = settleOnce(DoSettlementDb(sqlHandle(absentDb)), "u1", settleData())
+
+    assertEquals(onZero["you"], onAbsent["you"], "explicit 0 and absent rp report the same movement")
+    for (uid in listOf("u1", "u2", "u3", "u4")) {
+      assertEquals(
+        normalize(profileOf(zeroDb, uid)), normalize(profileOf(absentDb, uid)),
+        "stored row for '$uid' must be identical",
+      )
+    }
+    val expected = expectedWrite(rp = 30, tier = "Bronze", division = "III", king = 1, placementState = "NOT_STARTED")
+    expectStoredProfile(zeroDb, "u1", rpProfile("u1", 0), expected)
+    expectStoredProfile(absentDb, "u1", rpProfile("u1", null), expected)
+  }
+
+  /** Source: RpApplicationTest.aNullRpSettlesItsSeatAsUnplaced (line 1022). */
+  @Test
+  fun aNullRpSettlesItsSeatAsUnplacedOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    val nulled = listOf("u1", "u2", "u3", "u4").associateWith { uid ->
+      LinkedHashMap(rpProfile(uid, null)).apply { this["rp"] = null }
+    }
+    seedProfiles(db, nulled)
+
+    val response = settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+
+    expectStoredProfile(
+      db, "u1", nulled.getValue("u1"),
+      expectedWrite(rp = 30, tier = "Bronze", division = "III", king = 1, placementState = "NOT_STARTED"),
+    )
+    assertEquals(mapOf("previousRp" to 0, "rp" to 30, "delta" to 30), response["you"])
+  }
+
+  /** Source: RpApplicationTest.aRedeliveredCallReAwardsNothing (line 841). */
+  @Test
+  fun aRedeliveredCallReAwardsNothingOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedProfiles(db, uniformProfiles(690))
+
+    val adapter = DoSettlementDb(sqlHandle(db))
+    val first = settleOnce(adapter, "u1", settleData())
+    val before = listOf("u1", "u2", "u3", "u4").associateWith { profileOf(db, it) }
+
+    val replay = settleOnce(adapter, "u1", settleData())
+
+    assertEquals(true, replay["replayed"])
+    assertEquals(first["you"], replay["you"], "the redelivery reports the very same movement")
+    assertEquals(1, claimCount(db), "one claim, not two")
+    for ((uid, doc) in before) {
+      assertEquals(normalize(doc), normalize(profileOf(db, uid)), "no re-award for '$uid'")
+    }
+    assertEquals(1, outboxRows(db).size, "a redelivery stages no second ledger row")
+  }
+
+  /** Source: RpApplicationTest.aMissingProfileFailsTheWholeSettlementClosed (line 947). */
+  @Test
+  fun aMissingProfileFailsTheWholeSettlementClosedOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    val present = mapOf(
+      "u1" to rpProfile("u1", 690),
+      "u2" to rpProfile("u2", 690),
+      "u3" to rpProfile("u3", 690),
+    )
+    seedProfiles(db, present)
+
+    val error = assertFailsWith<AuthorityError> {
+      settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    }
+    assertEquals("failed-precondition", error.code)
+    assertTrue(error.message?.contains("u4") == true, "the denial must name the missing seat: ${error.message}")
+    assertEquals(0, claimCount(db))
+    assertEquals(0, outboxRows(db).size)
+    for ((uid, doc) in present) {
+      assertEquals(normalize(doc), normalize(profileOf(db, uid)), "profile '$uid' must be untouched")
+    }
+    val stmt: dynamic = js("db.prepare('SELECT COUNT(*) AS n FROM profiles WHERE uid = ?')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all("u4") as Array<dynamic>
+    assertEquals(0, (rows[0].n as Number).toInt(), "no profile is fabricated for u4")
+  }
+
+  /** Source: RpApplicationTest.anUnseatedSeatFailsClosed (line 966). */
+  @Test
+  fun anUnseatedSeatFailsClosedOverRealSqlite() = runTest {
+    val db = freshDb()
+    val fields = LinkedHashMap(matchFields()).apply {
+      this["seats"] = mapOf("p1" to "u1", "p2" to "u2", "p3" to "u3", "p4" to 42)
+    }
+    seedConverged(db, fields)
+    val seeds = uniformProfiles(690)
+    seedProfiles(db, seeds)
+
+    val error = assertFailsWith<AuthorityError> {
+      settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    }
+    assertEquals("failed-precondition", error.code)
+    assertTrue(
+      error.message?.contains("is not seated to a uid") == true,
+      "the denial must name the unseated seat: ${error.message}",
+    )
+    expectWholeTableFailClosed(db, seeds)
+  }
+
+  /**
+   * Source: RpApplicationTest's six rp-shape fail-closed goldens
+   * (non-numeric 994, fractional 1442, negative 1453, out-of-int 1464,
+   * placed identity with no rp 1056/1074). Each is a fresh SQLite database.
+   */
+  @Test
+  fun corruptRpValuesFailTheWholeSettlementClosedOverRealSqlite() = runTest {
+    val cases = listOf(
+      Triple("nonNumeric", corruptProfile("u3", "rp", "690"), arrayOf("non-numeric players/rp")),
+      Triple("fractional", corruptProfile("u3", "rp", 690.5), arrayOf("players/rp", "not a finite whole number from 0 to 2147483647")),
+      Triple("negative", corruptProfile("u3", "rp", -1), arrayOf("players/rp", "not a finite whole number from 0 to 2147483647")),
+      Triple("outOfInt", corruptProfile("u3", "rp", 3.0e9), arrayOf("players/rp", "not a finite whole number from 0 to 2147483647")),
+      Triple("placedIdentity", corruptProfile("u3", "rp", Fixtures.ABSENT, extra = mapOf("tier" to "Gold", "division" to "III")), arrayOf("no players/rp under a placed rank")),
+      Triple("placedLegacy", corruptProfile("u3", "rp", Fixtures.ABSENT, extra = mapOf("rank" to "Gold III")), arrayOf("no players/rp under a placed legacy rank")),
+    )
+    for ((label, corrupt, fragments) in cases) {
+      val db = freshDb()
+      val seeds = seedWithCorruptU3(db, corrupt)
+      expectWholeTableFailClosed(db, seeds, *fragments)
+    }
+  }
+
+  /**
+   * Source: RpApplicationTest's rank-identity goldens (invalid 1100,
+   * half-written 1108, progression mismatch below 1524 / above 1536).
+   */
+  @Test
+  fun corruptRankIdentityFailsTheWholeSettlementClosedOverRealSqlite() = runTest {
+    val cases = listOf(
+      Triple(
+        "invalidRank",
+        corruptProfile("u3", "tier", "Wood", extra = mapOf("division" to "III")),
+        arrayOf("names no rung of the rank ladder"),
+      ),
+      Triple(
+        "halfWritten",
+        corruptProfile("u3", "division", Fixtures.ABSENT, extra = mapOf("tier" to "Gold")),
+        arrayOf("the pair is written together or not at all"),
+      ),
+      Triple(
+        "rankBelowRp",
+        corruptProfile("u3", "rp", 150, extra = mapOf("tier" to "Gold", "division" to "III")),
+        arrayOf("progression mismatch at rp=150"),
+      ),
+      Triple(
+        "rankAboveRp",
+        corruptProfile("u3", "rp", 690, extra = mapOf("tier" to "Bronze", "division" to "III")),
+        arrayOf("progression mismatch at rp=690"),
+      ),
+    )
+    for ((label, corrupt, fragments) in cases) {
+      val db = freshDb()
+      val seeds = seedWithCorruptU3(db, corrupt)
+      expectWholeTableFailClosed(db, seeds, *fragments)
+    }
+  }
+
+  /**
+   * Source: RpApplicationTest's remaining field-corruption goldens
+   * (placementState 1116/1156, highestRank 1124, counters 1132/1172/1486/1508,
+   * seasonId 1140, legacy rank 1148, shield 1164). Non-finite JSON numbers are
+   * NOT emulated here: JSON.stringify maps NaN/±Infinity to null, which would
+   * test a different stored pre-image rather than the same golden.
+   */
+  @Test
+  fun corruptContractFieldsFailTheWholeSettlementClosedOverRealSqlite() = runTest {
+    val cases = mutableListOf<Triple<String, Map<String, Any?>, Array<String>>>()
+    cases += Triple("invalidPlacement", corruptProfile("u3", "placementState", "MAYBE"), arrayOf("not a placement state"))
+    cases += Triple("invalidHighestRank", corruptProfile("u3", "highestRankDivision", "IV", extra = mapOf("highestRankTier" to "Platinum")), arrayOf("players/highestRankTier"))
+    cases += Triple("negativeCounter", corruptProfile("u3", "rankedKingCount", -1), arrayOf("a negative players/rankedKingCount"))
+    cases += Triple("nonStringSeasonId", corruptProfile("u3", "seasonId", 2), arrayOf("a non-string players/seasonId"))
+    cases += Triple("nonStringLegacyRank", corruptProfile("u3", "rank", 7), arrayOf("a non-string legacy players/rank"))
+    cases += Triple("nonStringPlacement", corruptProfile("u3", "placementState", true), arrayOf("a non-string players/placementState"))
+    cases += Triple("nonBooleanShield", corruptProfile("u3", "demotionShield", "yes"), arrayOf("a non-boolean players/demotionShield"))
+    cases += Triple("nonNumericCounter", corruptProfile("u3", "rankedKingCount", "2"), arrayOf("a non-numeric players/rankedKingCount"))
+    for (field in listOf("rankedGamesPlayed", "rankedKingCount", "rankedSecondCount", "rankedThirdCount", "rankedKozCount")) {
+      cases += Triple("fractional-$field", corruptProfile("u3", field, 1.5), arrayOf("players/$field", "not a finite whole number within the Int range"))
+    }
+    for (value in listOf(-0.5, 3.0e9)) {
+      cases += Triple("malformed-$value", corruptProfile("u3", "rankedKingCount", value), arrayOf("players/rankedKingCount", "not a finite whole number within the Int range"))
+    }
+    for ((label, corrupt, fragments) in cases) {
+      val db = freshDb()
+      val seeds = seedWithCorruptU3(db, corrupt)
+      expectWholeTableFailClosed(db, seeds, *fragments)
+    }
+  }
+
+  /** Source: RpApplicationTest.roomAndUnrankedNeverTouchAProfile (line 1259), UNRANKED half. */
+  @Test
+  fun anUnrankedCompletionWritesExactlyTheFiveCountersOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", matchFields(mode = "UNRANKED"))
+    seedProfiles(db, uniformProfiles(690))
+
+    val response = settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+
+    assertEquals(true, response["settled"])
+    assertNull(response["you"], "no RP movement outside Ranked")
+    assertEquals(1, claimCount(db))
+    assertEquals(0, outboxRows(db).size, "stats-only never stages a ledger row")
+    val expected = mapOf(
+      "u1" to "rankedKingCount", "u2" to "rankedKozCount",
+      "u3" to "rankedThirdCount", "u4" to "rankedSecondCount",
+    )
+    for (uid in listOf("u1", "u2", "u3", "u4")) {
+      val row = profileOf(db, uid)
+      assertEquals(
+        setOf("uid", "displayName", "roomId", "rank", "rp",
+          "rankedGamesPlayed", "rankedKingCount", "rankedSecondCount",
+          "rankedThirdCount", "rankedKozCount"),
+        row.keys,
+        "only the five counters are added for '$uid'",
+      )
+      assertEquals(690, intOf(row["rp"]), "RP is untouched for '$uid'")
+      assertEquals(1, intOf(row["rankedGamesPlayed"]))
+      assertEquals(1, intOf(row.getValue(expected.getValue(uid))), "one placement counter for '$uid'")
+    }
+  }
+
+  /**
+   * Source: RpApplicationTest's aCorruptRecordedMovementRefusesTheReplay
+   * (line 1637) — the two shapes not pinned by §2's fractional-previousRp case.
+   */
+  @Test
+  fun twoMoreCorruptRecordedMovementShapesRefuseTheReplayOverRealSqlite() = runTest {
+    val shapes = listOf(
+      Triple("outOfInt", mapOf<String, Any?>("previousRp" to 690, "rp" to 3.0e9, "delta" to 42), "movements/rp"),
+      Triple("nonNumeric", mapOf<String, Any?>("previousRp" to 690, "rp" to 732, "delta" to "42"), "movements/delta"),
+    )
+    for ((label, movement, fragment) in shapes) {
+      val db = freshDb()
+      seedConverged(db)
+      seedProfiles(db, uniformProfiles(690))
+      val error = assertFailsWith<AuthorityError> {
+        replayWithMovements(db, mapOf("u1" to movement))
+      }
+      assertEquals("failed-precondition", error.code, "$label")
+      assertTrue(error.message?.contains(fragment) == true, "$label: ${error.message}")
+      assertEquals(690, intOf(profileOf(db, "u1")["rp"]), "$label: no profile write")
+      assertEquals(0, outboxRows(db).size, "$label: no ledger row")
+    }
+  }
+
+  /** Source: RpApplicationTest.aNegativeRecordedDeltaStillReplays (line 1659). */
+  @Test
+  fun aNegativeRecordedDeltaStillReplaysOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedProfiles(db, uniformProfiles(690))
+
+    val replay = replayWithMovements(
+      db, mapOf("u1" to mapOf("previousRp" to 150, "rp" to 125, "delta" to -25)),
+    )
+
+    assertEquals(true, replay["replayed"])
+    assertEquals(
+      normalize(mapOf("previousRp" to 150, "rp" to 125, "delta" to -25)),
+      normalize(replay["you"]),
+    )
+    assertEquals(690, intOf(profileOf(db, "u1")["rp"]), "a replay never re-applies RP")
+    assertEquals(0, outboxRows(db).size)
+  }
+
+  /** Source: RpApplicationTest.aMovementWithAnAbsentOrNullKeyReplaysWithoutYou (line 1681). */
+  @Test
+  fun aMovementWithAnAbsentOrNullKeyReplaysWithoutYouOverRealSqlite() = runTest {
+    val shapes = listOf(
+      mapOf<String, Any?>("previousRp" to 690, "rp" to 732),
+      mapOf<String, Any?>("previousRp" to 690, "rp" to 732, "delta" to null),
+    )
+    for (movement in shapes) {
+      val db = freshDb()
+      seedConverged(db)
+      seedProfiles(db, uniformProfiles(690))
+
+      val replay = replayWithMovements(db, mapOf("u1" to movement))
+
+      assertEquals(true, replay["replayed"])
+      assertNull(replay["you"], "a partial/null movement has no you: $movement")
+      assertEquals(690, intOf(profileOf(db, "u1")["rp"]))
+      assertEquals(0, outboxRows(db).size)
+    }
+  }
+
+  /** Source: RpApplicationTest.aMovementForAnotherCallerReplaysWithoutYou (line 1705). */
+  @Test
+  fun aMovementForAnotherCallerReplaysWithoutYouOverRealSqlite() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedProfiles(db, uniformProfiles(690))
+
+    val replay = replayWithMovements(
+      db, mapOf("u2" to mapOf("previousRp" to 690, "rp" to 682, "delta" to -8)), caller = "u1",
+    )
+
+    assertEquals(true, replay["replayed"])
+    assertNull(replay["you"], "another seat's numbers are never reported to this caller")
+    assertEquals(690, intOf(profileOf(db, "u1")["rp"]))
+    assertEquals(690, intOf(profileOf(db, "u2")["rp"]))
+    assertEquals(0, outboxRows(db).size)
+  }
+
+  // ══ Section 5: emitted-line hygiene (checklist item 10) ════════════════
+  //
+  // Every captured line keeps its event name, matchId, counts, kinds and
+  // reason codes; the uid-space roster, uid=, key=, docId= and raw Throwable
+  // text are gone. These tests patch globalThis.console.log for the duration
+  // of the call only and always restore it, so no other suite is affected.
+
+  private fun assertNoUnsafeFields(line: String) {
+    for (token in listOf("uid=", "players=", "key=", "error=", "docId=", "u1", "u2", "u3", "u4", "u9")) {
+      assertFalse(line.contains(token), "unsafe token '$token' in emitted line: $line")
+    }
+  }
+
+  private suspend fun captureConsole(block: suspend () -> Unit): List<String> {
+    val globals: dynamic = js("globalThis")
+    val original: dynamic = globals.console.log
+    globals.__CAPTURED_LOG_LINES = js("[]")
+    globals.console.log = js(
+      "function(line) { globalThis.__CAPTURED_LOG_LINES.push(String(line)); }",
+    )
+    try {
+      block()
+    } finally {
+      globals.console.log = original
+    }
+    @Suppress("UNCHECKED_CAST")
+    return (globals.__CAPTURED_LOG_LINES as Array<String>).toList()
+  }
+
+  /** DENIED path: matchId + reason survive, the caller's uid does not. */
+  @Test
+  fun aDeniedAttemptEmitsACountSafeLineWithoutUid() = runTest {
+    val db = freshDb()
+    seedConverged(db)
+    seedProfiles(db, uniformProfiles(690))
+
+    val lines = captureConsole {
+      assertFailsWith<AuthorityError> {
+        settleOnce(DoSettlementDb(sqlHandle(db)), "u9", settleData())
+      }
+    }
+
+    val denied = lines.single { it.startsWith("S62_SETTLE outcome=DENIED") }
+    assertEquals("S62_SETTLE outcome=DENIED matchId=m1 reason=NOT_MEMBER", denied)
+    assertNoUnsafeFields(denied)
+    assertEquals(0, claimCount(db), "no behavior change: the denial still writes no claim")
+  }
+
+  /** CORRECTED path: player COUNT replaces the uid-space roster. */
+  @Test
+  fun aCorrectedSettleEmitsAPlayerCountAndNoRoster() = runTest {
+    val db = freshDb()
+    val cheated = mapOf("p1" to 25, "p2" to 99, "p3" to 12, "p4" to 14)
+    seedConverged(db, matchFields(finalScores = cheated))
+    seedProfiles(db, uniformProfiles(690))
+
+    val lines = captureConsole { settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData()) }
+
+    val corrected = lines.single { it.startsWith("S62_SETTLE outcome=CORRECTED") }
+    assertEquals("S62_SETTLE outcome=CORRECTED matchId=m1 playerCount=4", corrected)
+    assertNoUnsafeFields(corrected)
+    assertEquals(1, claimCount(db), "no behavior change: the match still settles once")
+  }
+
+  /** FAILED path: reason code and count survive, failureMessage never leaks. */
+  @Test
+  fun aFailedSettleEmitsAReasonAndNoRawMessage() = runTest {
+    val db = freshDb()
+    seedConverged(
+      db,
+      matchFields(completedRound = 2, finalScores = mapOf("p1" to 0, "p2" to 0, "p3" to 0, "p4" to 0)),
+    )
+    seedProfiles(db, uniformProfiles(690))
+
+    val lines = captureConsole {
+      assertFailsWith<AuthorityError> { settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData()) }
+    }
+
+    val failed = lines.single { it.startsWith("S62_SETTLE outcome=FAILED") }
+    assertEquals("S62_SETTLE outcome=FAILED matchId=m1 playerCount=4 reason=HISTORY_INCOMPLETE", failed)
+    assertNoUnsafeFields(failed)
+    assertEquals(0, claimCount(db), "no behavior change: a failure still writes no claim")
+  }
+
+  /** Repeat path: kind + member count + occurrences, no uid-space key. */
+  @Test
+  fun aRepeatEmitsCountsAndNoUidKey() = runTest {
+    val db = FakeLedgerDb()
+    SettlementLedger.recordSettlement(db, ledgerMatch(), ledgerRecomputed(), "u1")
+
+    val lines = captureConsole {
+      SettlementLedger.recordSettlement(db, ledgerMatch().copy(matchId = "m2"), ledgerRecomputed(), "u1")
+    }
+
+    val repeats = lines.filter { it.startsWith("S62_REPEAT") }
+    assertEquals(
+      "S62_REPEAT kind=TABLE memberCount=4 occurrences=2",
+      repeats.single { it.startsWith("S62_REPEAT kind=TABLE") },
+    )
+    for (line in repeats) assertNoUnsafeFields(line)
+    assertEquals(4, repeats.count { it.startsWith("S62_REPEAT kind=PLAYER") })
+  }
+
+  /** Ledger-hook failure paths: no raw Throwable text and no docId-derived value. */
+  @Test
+  fun ledgerHookFailuresEmitNoRawErrorTextOrDocId() = runTest {
+    val db = FakeLedgerDb()
+    db.appendThrows = true
+    db.windowThrows = true
+
+    val lines = captureConsole {
+      SettlementLedger.recordSettlement(db, ledgerMatch(), ledgerRecomputed(), "u1")
+    }
+
+    val append = lines.single { it.startsWith("S62_LEDGER_APPEND_FAILED") }
+    assertEquals("S62_LEDGER_APPEND_FAILED matchId=m1 outcome=CORRECTED", append)
+    val read = lines.single { it.startsWith("S62_LEDGER_READ_FAILED") }
+    assertEquals("S62_LEDGER_READ_FAILED matchId=m1", read)
+    for (line in listOf(append, read)) {
+      assertNoUnsafeFields(line)
+      assertFalse(line.contains("SECRET-RAW-ERROR"), "raw Throwable text leaked: $line")
+    }
   }
 }
