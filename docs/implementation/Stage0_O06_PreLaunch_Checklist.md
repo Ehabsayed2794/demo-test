@@ -1,0 +1,73 @@
+# O-06 — Pre-launch checklist (everything deferred, one place)
+
+**Date:** 2026-11-09 · **Status:** Living checklist — every item here is deferred or gated. Nothing below is done; nothing below is authorized to deploy.
+**Owner:** the owner is the only approver for every gate. **Branch:** `feat/o06-do-sqlite` (PR #199 open, unmerged).
+
+> Owner rulings applied 2026-11-09:
+> 1. `node:sqlite` accepted as the local D1 stand-in **temporarily** — real D1/workerd verification is a launch gate (item 1).
+> 2. Real D1: **later, not now** — decide when needed (item 2).
+> 3. `uid` in `match_outbox`: accepted **on condition** rows are deleted at drain (pinned by test) and uid never appears in logs (drain now logs counts only; audit grep is item 10).
+> 4. R25 stays fail-closed on the DO path until before launch (item 3).
+> 5. **PR #199 must not merge yet.** Steps 4 and 5 happen first (items 8–9).
+> 6. No commit / merge / deploy / settings change without explicit owner approval.
+
+---
+
+## Launch-gating (nothing launches until these are closed)
+
+1. **Real D1 + workerd verification before launch.** The whole D3/D7 path was verified locally only with `node:sqlite`. Before launch: run on workerd (Miniflare or a throwaway Free account) with a real `env.DB` binding — the `alarm()` wake-up, `D1.batch()` atomicity, DO eviction-before-drain recovery (kill between commit and drain, confirm rows persist and re-drain exactly once), and the re-armed-backoff path. This is the honest price of the provisional ruling (owner decision 1).
+2. **Real D1 provisioning (owner-gated, later).** `wrangler d1 create` (Free plan; check which account) + `[[d1_databases]]` in `wrangler.toml` + one deploy. Verify the exact Free quotas (5M rows read/day, 100k written/day, 5 GB, 10 DBs; exceed ⇒ errors, never charges) at target volume (80 matches/day). Delete path: `wrangler d1 delete <name>` + remove binding. **Do nothing to D1 or Cloudflare until the owner says go.**
+3. **R25 repeat detector on the DO path.** `readCorrectionWindow()` is fail-closed by design; the detector logs and stays silent. Before launch: wire a D1-backed corrections window read (mirror `settlementCorrections` into D1 or read `outcomeKind = CORRECTED` rows, newest-first, bounded) and pin tests; or record an explicit owner waiver for V1.
+
+## Required for the DO path to settle ANY match end-to-end
+
+4. **Seed milestone (Profile Snapshot).** DO-path settlement fails closed without seeded profiles ("no players/ profile"). Needs owner decisions: topology A (Firebase `onDocumentCreated` → Worker `/rpc/seedProfiles` → DO), service-to-service auth (option 2 recommended), settle-before-seed policy, deploy of the trigger + route, and the sweeper question — then implementation + tests.
+5. **Export leg milestone (D6 completion).** RP progression committed by DO is invisible to the app until it reaches Firestore `players/{uid}`: Firebase `onSchedule` apply-leg (poll → `update()` absolute folded values → `/call/ackEvents`), the `/rpc/exportEvents` route, `applied_at` plumbing on `ranked_events`, Firestore rules untouched. Requires items 1–2 first.
+6. **DO end-to-end acceptance.** create → seed → settle → export → apply → re-seed converged — the milestone gate from `Stage0_O06_Export_Leg_Design.md`. Only then is the DO path a shippable settlement authority.
+
+## PR #199 readiness
+
+7. **Merge gate (owner decision, not before).** RP Port Design's gate: `:authority-core` compiles firebase-free ✔ (161/161 after the new ledger tests), `:functions` green ✔ (631/631), worker green ✔ (63/63 + the tick test below), 0 skipped ✔ — plus the open questions in items 8–9 and owner review. **Do not merge until the owner says.**
+8. **Step 4 — `reclaimOnce` on `TimeoutDb`** (or pinned fail-closed per D8). Not started.
+9. **Step 5 — Port the RP goldens** (`SettlementTest` RP, `SettlementLedgerTest`, `RpApplicationTest`) to real-SQLite evidence. Not started. (Current counts already green through the DoStorage/DoTimeout adapter tests; the full golden port is still open.)
+
+## Internal Player ID — remaining phases
+
+10. **UID hygiene audit (owner ruling 3).** Verify **no** log line anywhere logs a uid or a payload: drain logs counts only (fixed 2026-11-09); `S62_*` lines print matchId/counts/kinds only. Grep the Worker/DO/core for anything else before launch.
+11. **Player ID migration (Phase 2+).** Re-key `profiles`, `timeout_counts`, `settlement_claim`, D1 `ranked_events` consumption, and eventually the Firebase `:functions` path onto `player_id`; keep one D1 ledger; zero-user backfill is trivial today. Design: `Stage0_O06_Internal_Player_ID_Design.md`.
+12. **Anonymous → Email linking.** Decide V1 support (Firebase already preserves the uid, so `identities` needs no change when linking is used correctly) — or document "unsupported at V1" so a guest who later registers doesn't silently fork their progress.
+
+## Operations / cost ceiling
+
+13. **Cost verification at launch volumes.** D1 meters measured via `meta.rows_read/written`; DO rows written ~854/match (68% of Free at 80/day) — re-check against real counters on the Free plan; Workers Paid ($5/mo) only with explicit owner approval when real players exist; never auto-enable.
+14. **Firebase stays Spark + base Auth.** No Identity Platform upgrade on Spark (3,000 DAU/day trap), no Blaze, no phone auth. Firebase Console → Auth → Usage reviewed monthly (no MAU alerts exist — manual watch).
+15. **Two-account Cloudflare is rejected.** One account, one ledger.
+
+## Rejected / never
+
+16. No Firestore read on the DO authority path (D6). No D1 read inside the settlement stretch (D3). No PII (email/phone) in `identities`/`players`/`ranked_events`. No `match_outbox` row survives a successful drain. No merge/deploy/billing without owner approval.
+
+## RP balance in D1 (Option A, owner-approved 2026-11-09)
+
+17. **Real D1 concurrent-write isolation test (launch gate).** Two concurrent `batch()` calls against the same `player_id` on a **real** D1 database (not `node:sqlite`), asserting both deltas land and sum exactly once. `node:sqlite` is single-writer and cannot prove D1's concurrent-batch behaviour — this test is meaningless locally and must run on the provisioned database before launch. Design: `Stage0_O06_NonCommutative_Fields_Design.md` §6 test 9.
+18. **Drain on real D1 (launch gate).** The current drain (`native/worker/src/d1-drain.js` → `match-do.js` `alarm()`) is verified on `node:sqlite` only. Before launch: run it against a real `env.DB` binding — the `alarm()` wake-up, `batch()` atomicity at every failure position, and re-delivery absorbed by `event_key` dedupe. Note: the **balance** apply (`native/worker/src/rp-apply.js`) is synchronous at match end and must never use this drain (design note §4); this item covers the audit-ledger drain only.
+19. **`getMyRankedProfile` native caller check (before migrating it).** The callable is exported (`native/functions/.../RankedProfileExports.kt:26-27`, `native/functions/index.js:31`) and tested (`S63AbuseCoverageTest.kt:508`), but no caller was found in `native/services`, `native/app`, or `src/` (checked 2026-11-09). Confirm whether any client uses it before migrating it to D1 in Phase 2 — if no caller exists, do not migrate dead surface.
+
+---
+
+## What already exists (evidence, not aspiration)
+
+- `:authority-core` **162/162** green · `:functions` **631/631** green · worker `node --test` **64/64** green (0 skipped anywhere).
+- Exactly-once pinned at both layers: claim-replay/restart re-read (`aMatchSettledThenReReadByAFreshAdapterNeverDoubleCounts`, `aConvergedMatchSettlesCorrectsClaimsAndReplays`), ledger-dedupe at the drain (`aConvergedMatchStagesOneLedgerEventAndAReplayStagesNone`, node: two-failed-ticks-then-success, re-delivery absorbed, rollback-atomic).
+- `identities` in central D1 stand-in (`node:sqlite`); cross-match `player_id` stability pinned at both layers (`theSameUidResolvesToOnePlayerIdAcrossIndependentMatches`, node: two-matches-one-player_id).
+- Design + failure matrix: `Stage0_O06_D3_D7_Design.md` (§2), `Stage0_O06_Internal_Player_ID_Design.md`.
+- **Known deliberate gaps (all listed above):** real D1/workerd (1–2), R25 (3), seed (4), export leg (5), apply-leg (5), PR #199 merge (7), Steps 4–5 (8–9).
+
+## Owner rulings (2026-11-09)
+
+1. `node:sqlite` accepted as the local D1 stand-in **temporarily**; a real D1/workerd verification is a **launch gate** (item 1 above).
+2. Real D1: **later, not now**; owner will call when needed.
+3. `uid` in `match_outbox`: accepted — **conditions:** rows deleted at drain (pinned by test) and no uid/payload in logs (drain logs counts only; pre-launch grep is item 10).
+4. R25 deferred to the pre-launch list (item 3).
+5. **PR #199 not merged; Steps 4 and 5 happen first** (items 8–9).
+6. No commit / merge / deploy / settings change without explicit owner approval.

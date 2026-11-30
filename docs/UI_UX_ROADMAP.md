@@ -31,7 +31,7 @@ account)**, **Vote Kick moved to Ranked-only** *(scope amended 2026-10-17 — Vo
 **3-month seasons** with a two-division-step reset, the **lightweight Cloud
 Functions authority model** (correct-and-settle, the MVP security boundary), the
 cost principle, **the seasonal Ranked leaderboard**, and — critically — **Ranked
-is now MVP scope and launch-blocking (RD25)**. Decisions are **RD1–RD28**; **RD26
+is now MVP scope and launch-blocking (RD25)** *(**superseded 2026-11-13 by owner ruling: Ranked is out of V1; V1 = `ROOM` + `UNRANKED` — see `docs/decisions/2026-11-13-ranked-deferred-from-v1.md`**)*. Decisions are **RD1–RD28**; **RD26
 (the 19 numeric RP thresholds) was CLOSED on 2026-10-05 with the final
 lower-bound values**, so only **OPEN-1/OPEN-2** (reconnect-after-15-timeout-removal; whether a
 Vote Kick pauses the match) stay open, both non-blocking. **(Amended 2026-10-14 —
@@ -794,7 +794,7 @@ game-state variant needs designing; `N/A` = no visual design needed.
 | S08 | **Waiting Room** (roster + ready) | **DONE (owner)** | `RoomScreen.kt` on phase5 branches | **Do not redesign.** Code card, player rows, ready toggle, leave |
 | S09 | *Game Mode Selection* | N/A | — | **Superseded by the amendment** — the mode choice is now expressed inside S36 (bot difficulty / personality / timer), not a separate screen |
 | S10 | **Create Ranked Match** → S36 | NEW | No | **REVERSED — no longer deferred.** Per the amendment, "Create Ranked Match" opens the **same** S36 Create Game screen as Create Room. The differences are what S36 does on Confirm (matchmaking vs. room creation), the Rooms-only capabilities in §0.5, and that **S36 in Ranked mode shows the player's current Rank chip + RP and the Ranked-specific warnings** (§4b). **RD28 as amended 2026-10-06: `mode` is `ROOM` \| `RANKED` \| `UNRANKED` — three values. Rank-down (the renamed Private/Password entry) is NOT a mode: it is `RANKED` + a private access flag on the same screen. Unranked IS a mode value, the third** |
-| S11 | *Shop / Missions* | N/A | — | **DEFERRED** — post-core program. Unaffected by the amendment. **Season is NO LONGER deferred — RD24 makes it MVP, see S54 in §4b. Only Shop/Missions stay here** |
+| S11 | *Shop / Missions* | N/A | — | **DEFERRED** — post-core program. Unaffected by the amendment. **Season is NO LONGER deferred — RD24 makes it MVP, see S54 in §4b. Only Shop/Missions stay here**<br>**Pointer, 2026-11-17 (original above retained verbatim, not deleted):** the Shop is re-scoped to V1 and the "DEFERRED" word no longer applies to it; the S11 screen is re-scoped, not deleted (`docs/decisions/2026-11-17-shop-3d-character-v1-scope.md`; `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md`).<br>**Pointer, 2026-11-30:** the **3D character** aspect (and any 3D preview on S11) is **deferred to product Version 2** per `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`. |
 
 ### C. The match — bidding (per round)
 

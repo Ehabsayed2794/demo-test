@@ -159,6 +159,16 @@ Everything below this line describes the eventual full-gameplay shape this colle
 
 ## `inventory/{uid}`
 
+> **Superseded for the Shop, 2026-11-17.** This section and `shop/{itemId}` /
+> `transactions/{txId}` below are retained as **design history**. The cosmetic Shop is now V1
+> scope (`docs/decisions/2026-11-17-shop-3d-character-v1-scope.md`) and its data model must be
+> **server-authoritative**, not a client-writable collection: the 10-items-per-category cap,
+> real-money grants and 10% resale cannot be enforced by these rules. The proposed schema of
+> record is `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md` §6.2 — a **proposal only**, not
+> applied. Nothing in this document has been migrated or changed by that plan.
+> **3D-character update 2026-11-30:** the **3D character** system is **deferred to product
+> Version 2** per `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`; original retained.
+
 - **Purpose:** Owned cosmetics/items, separate from the currency *balance* (which lives on `players/{uid}` for single-read topbar rendering).
 - **Document ID:** `uid`.
 - **Fields:** `items: [{ itemId, acquiredAt, source: "shop"|"reward"|"season" }]`, `equipped: { avatarFrame, cardBack, tableTheme }`.

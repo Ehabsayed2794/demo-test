@@ -135,7 +135,7 @@ object SettlementLedger {
       "winnerIds" to recomputed.winnerIds,
       "changedSeats" to changedSeats,
       "winnerChanged" to (recomputed.winnerIds.sorted() != recomputed.claimedWinners.sorted()),
-      "appendedAt" to FieldValue.serverTimestamp(),
+      "appendedAt" to AuthoritySentinels.serverTimestamp(),
     )
   }
 
@@ -159,7 +159,7 @@ object SettlementLedger {
     "settledBy" to settledBy,
     "failureReason" to reason,
     "failureMessage" to message,
-    "appendedAt" to FieldValue.serverTimestamp(),
+    "appendedAt" to AuthoritySentinels.serverTimestamp(),
   )
 
   /**
@@ -197,11 +197,16 @@ object SettlementLedger {
 
   // ---- structured console lines (ASCII, greppable) ------------------------
 
-  /** One line for a recorded CORRECTED/FAILED settlement: matchId + players. */
+  /**
+   * One line for a recorded CORRECTED/FAILED settlement: matchId + player
+   * COUNT. The uid-space roster is deliberately NOT emitted (checklist item
+   * 10): telemetry keeps its matchId, outcome, counts and reason code, but a
+   * log line never becomes a second copy of player identifiers.
+   */
   fun settleLine(record: Map<String, Any?>): String {
     val line = StringBuilder("S62_SETTLE outcome=").append(record["outcomeKind"])
     line.append(" matchId=").append(record["matchId"])
-    line.append(" players=").append(playerKey(record["players"]))
+    line.append(" playerCount=").append((record["players"] as? List<*>)?.size ?: 0)
     (record["failureReason"] as? String)?.let { line.append(" reason=").append(it) }
     return line.toString()
   }
@@ -221,17 +226,21 @@ object SettlementLedger {
   fun noOpLine(matchId: String, mode: String): String =
     "S62_SETTLE outcome=NOOP matchId=$matchId mode=$mode"
 
-  /** Denied-attempt hook line (not ledger-recorded - see the file KDoc). */
+  /**
+   * Denied-attempt hook line (not ledger-recorded - see the file KDoc). The
+   * caller's uid is accepted to keep the caller signature stable, but is
+   * never emitted: the denial reason and matchId are enough for retry
+   * forensics (checklist item 10).
+   */
+  @Suppress("UNUSED_PARAMETER")
   fun deniedLine(matchId: String, uid: String, reason: String): String =
-    "S62_SETTLE outcome=DENIED matchId=$matchId uid=$uid reason=$reason"
+    "S62_SETTLE outcome=DENIED matchId=$matchId reason=$reason"
 
-  /** One line per repeat signature (the R25 field-watch signal). */
+  /** One line per repeat signature: kind, roster SIZE and occurrence count. */
   fun repeatLine(signature: RepeatSignature): String =
-    "S62_REPEAT kind=${signature.kind} key=${signature.key.joinToString("+")} " +
+    "S62_REPEAT kind=${signature.kind} memberCount=${signature.key.size} " +
       "occurrences=${signature.occurrences}"
 
-  private fun playerKey(value: Any?): String =
-    (value as? List<*>)?.mapNotNull { it as? String }?.joinToString(",") ?: ""
 
   // ---- the pure repeat detector -------------------------------------------
 
@@ -346,7 +355,7 @@ object SettlementLedger {
   /**
    * Failure hook (recompute failures and malformed archives): console line
    * plus a best-effort FAILED record. The caller rethrows its own
-   * HttpsError afterwards - the ledger never replaces the denial, and
+   * AuthorityError afterwards - the ledger never replaces the denial, and
    * (like [recordSettlement]) this guarded body never throws.
    */
   suspend fun reportFailure(
@@ -373,7 +382,7 @@ object SettlementLedger {
    */
   private fun hookFailed(hook: String, matchId: String, t: Throwable) {
     try {
-      console.log("S62_LEDGER_HOOK_FAILED hook=$hook matchId=$matchId error=${t.message}")
+      console.log("S62_LEDGER_HOOK_FAILED hook=$hook matchId=$matchId")
     } catch (ignored: Throwable) {
       // console.log itself failed: nowhere left to report, and not throwing
       // is the entire point of this function.
@@ -386,7 +395,7 @@ object SettlementLedger {
     } catch (t: Throwable) {
       console.log(
         "S62_LEDGER_APPEND_FAILED matchId=${record["matchId"]} " +
-          "docId=${ledgerDocId(record)} error=${t.message}",
+          "outcome=${record["outcomeKind"]}",
       )
     }
   }
@@ -398,7 +407,7 @@ object SettlementLedger {
     val window = try {
       db.readCorrectionWindow()
     } catch (t: Throwable) {
-      console.log("S62_LEDGER_READ_FAILED matchId=$matchId error=${t.message}")
+      console.log("S62_LEDGER_READ_FAILED matchId=$matchId")
       return emptyList()
     }
     // The window is corrections newest-first, and it already contains the row

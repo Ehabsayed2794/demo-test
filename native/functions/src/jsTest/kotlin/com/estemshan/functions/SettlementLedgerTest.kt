@@ -7,6 +7,7 @@ import com.estemshan.functions.Settlement.RecomputedMatch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -420,15 +421,18 @@ class SettlementLedgerTest {
 
   // ---- console lines ------------------------------------------------------
 
+  /**
+   * The count-only log-shape pin (checklist item 10). Event names, matchId,
+   * counts, kinds and reason codes are unchanged; the uid-space roster and
+   * raw failure text are gone. Expected strings are exact (stronger than the
+   * old startsWith checks) and every line is screened for unsafe tokens.
+   */
   @Test
   fun consoleLinesAreAsciiAndGreppable() {
     val corrected = SettlementLedger.settleLine(
       SettlementLedger.settlementRecord(match(), recomputed(), "u1"),
     )
-    assertTrue(
-      corrected.startsWith("S62_SETTLE outcome=CORRECTED matchId=m1 players=u1,u2,u3,u4"),
-      "was $corrected",
-    )
+    assertEquals("S62_SETTLE outcome=CORRECTED matchId=m1 playerCount=4", corrected)
 
     val failed = SettlementLedger.settleLine(
       SettlementLedger.failureRecord(
@@ -438,26 +442,27 @@ class SettlementLedgerTest {
         "x",
       ),
     )
-    assertTrue(
-      failed.startsWith(
-        "S62_SETTLE outcome=FAILED matchId=m1 players=u1,u2,u3,u4 reason=HISTORY_INCOMPLETE",
-      ),
-      "was $failed",
+    assertEquals(
+      "S62_SETTLE outcome=FAILED matchId=m1 playerCount=4 reason=HISTORY_INCOMPLETE",
+      failed,
     )
 
     val repeat = SettlementLedger.repeatLine(
       SettlementLedger.RepeatSignature(SettlementLedger.KIND_TABLE, listOf("u1", "u2"), 2),
     )
-    assertEquals("S62_REPEAT kind=TABLE key=u1+u2 occurrences=2", repeat)
+    assertEquals("S62_REPEAT kind=TABLE memberCount=2 occurrences=2", repeat)
 
-    assertEquals("S62_SETTLE outcome=NOOP matchId=m1 mode=ROOM", SettlementLedger.noOpLine("m1", "ROOM"))
-    assertEquals(
-      "S62_SETTLE outcome=DENIED matchId=m1 uid=u9 reason=NOT_MEMBER",
-      SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER"),
-    )
+    val noOp = SettlementLedger.noOpLine("m1", "ROOM")
+    assertEquals("S62_SETTLE outcome=NOOP matchId=m1 mode=ROOM", noOp)
+    val denied = SettlementLedger.deniedLine("m1", "u9", "NOT_MEMBER")
+    assertEquals("S62_SETTLE outcome=DENIED matchId=m1 reason=NOT_MEMBER", denied)
 
-    for (line in listOf(corrected, failed, repeat)) {
+    val lines = listOf(corrected, failed, repeat, noOp, denied)
+    for (line in lines) {
       assertTrue(line.all { it.code < 128 }, "non-ASCII in $line")
+      for (forbidden in listOf("uid=", "players=", "key=", "error=", "docId=", "u1", "u9")) {
+        assertFalse(line.contains(forbidden), "unsafe token '$forbidden' in emitted line: $line")
+      }
     }
   }
 }

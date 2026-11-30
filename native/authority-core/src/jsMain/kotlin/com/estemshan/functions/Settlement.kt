@@ -206,15 +206,15 @@ internal fun replayFastSuperCallChain(
 
 object Settlement {
 
-  /** Canonical failure reasons. The seam maps these to HttpsError codes. */
+  /** Canonical failure reasons. The seam maps these to AuthorityError codes. */
   object Reason {
-    /** Settler is not a player in this match (HttpsError permission-denied). */
+    /** Settler is not a player in this match (AuthorityError permission-denied). */
     const val NOT_MEMBER = "NOT_MEMBER"
 
-    /** Match status is not complete (HttpsError failed-precondition). */
+    /** Match status is not complete (AuthorityError failed-precondition). */
     const val NOT_COMPLETE = "NOT_COMPLETE"
 
-    /** Expected history is absent (HttpsError failed-precondition). */
+    /** Expected history is absent (AuthorityError failed-precondition). */
     const val HISTORY_INCOMPLETE = "HISTORY_INCOMPLETE"
 
     /** Present history contradicts the engine or the doc shape (failed-precondition). */
@@ -269,10 +269,17 @@ object Settlement {
    * empty, a non-string element is skipped — the DisconnectVoteFlow
    * `stringSet` convention). [departedUids] is the union the stats-only
    * settlement's forced-KOZ override consumes.
-   * `disconnectReplacedUids` is deliberately NOT parsed here: a permanently
-   * replaced disconnect keeps its own charge table (A7.4: ROOM none, UNRANKED
-   * 2 Koz) whose consumer does not exist yet, so it neither forces KOZ nor
-   * adds a charge in S6.
+   *
+   * `disconnectReplacedUids` (S74, A7.4 / Q33; raw field
+   * [com.estemshan.engine.DisconnectVoteState.REPLACED_UIDS_FIELD]) is
+   * deliberately NOT a
+   * [departedUids] member and never forces KOZ; it is a SEPARATE charge
+   * table read directly off the converged document by the stats-only
+   * settlement — a permanent disconnect replacement records its own ratified
+   * charge ([com.estemshan.engine.DisconnectVote.permanentCharge]: UNRANKED
+   * 2 Koz, ROOM none, RANKED holds no vote) applied exactly once, disjoint
+   * from the forced-KOZ lanes (left / 15-timeout / Vote-Kick / 7th-takeover),
+   * which are untouched and never double-charged.
    */
   data class ConvergedMatch(
     val matchId: String,
@@ -298,10 +305,15 @@ object Settlement {
      * Every uid the converged document records as departed through any of
      * the four terminal mechanisms — the set the A7.5 override folds to KOZ
      * whatever the seat's bot finished as. `disconnectReplacedUids` is
-     * excluded by design (see the class KDoc). The forced KOZ is the ONLY
-     * Koz the stats-only settlement records; the separate departure-charge
-     * accumulator is deliberately not called on that path, so a later
-     * consumer must not add a second Koz for the same event.
+     * excluded by design (see the class KDoc): a permanent disconnect
+     * replacement is NOT one of these removals and keeps its own separate
+     * A7.4 charge. The forced KOZ is the ONLY Koz recorded for a seat in
+     * THIS set; the separate A7.4 departure-charge accumulator
+     * ([com.estemshan.engine.accumulateDepartureCharge]) is applied only on
+     * the disjoint `disconnectReplacedUids` lane, never to a seat already
+     * here, so no removal event is ever charged twice. S5/S7's persisted
+     * `timeoutRemovedCharges` / `takeoverRemovedCharges` amount maps are
+     * recorded evidence, not folded into another Koz here.
      */
     val departedUids: Set<String>
       get() = (leftUids.asSequence() + timeoutRemovedUids.asSequence() +
@@ -339,7 +351,7 @@ object Settlement {
     /** Recompute disagrees — the recomputed value is what settles (RD12). */
     data class Corrected(val recomputed: RecomputedMatch) : SettleDecision()
 
-    /** Fail-closed: nothing settles. The seam throws the mapped HttpsError. */
+    /** Fail-closed: nothing settles. The seam throws the mapped AuthorityError. */
     data class Failed(val reason: String, val message: String) : SettleDecision()
   }
 
