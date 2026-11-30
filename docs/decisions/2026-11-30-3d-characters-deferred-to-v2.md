@@ -40,9 +40,6 @@ and `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md`, plus every reference in
 `docs/research/2026-11-17-open-source-character-toolchain.md` and
 `docs/research/2026-11-17-artemis-android-automation.md` — is marked **deferred to Version 2**.
 
-**العربية (Modern Standard Arabic، مكتوبة بشكل صحيح):** «الشخصيات ثلاثية الأبعاد
-(3D characters) مؤجَّلة إلى الإصدار الثاني (Version 2)، وليست ضمن نطاق الإصدار الأول.»
-
 ## What this does NOT change
 
 - **No code is deleted.** Nothing in `native/`, `design-ui/`, `docs/`, `native/functions/`, or
@@ -55,7 +52,6 @@ and `docs/architecture/SHOP_3D_CHARACTERS_PLAN.md`, plus every reference in
   Shop in V1. This record defers **3D characters** to Version 2; whether the Shop itself moves
   is a separate scope question and is **not decided here** (any 3D preview/rendering inside
   the Shop inherits this deferral; a 2D-avatar Shop in V1 would need its own confirmation).
-- **Arabic correctness.** Arabic wording added by this record is written correctly (proper
-  spelling, hamza, diacritics where needed, correct agreement, RTL-safe); existing Arabic in
-  the touched files is left unchanged and shows no broken encoding. No Arabic strings in
-  `design-ui/shared-i18n.js` or `native/app/src/main/res/values/` are changed.
+- **Document language.** This record is written in English, matching the plan and the other
+  decision records it points to. No Arabic translation is added here; existing Arabic elsewhere
+  in the repository is left unchanged.

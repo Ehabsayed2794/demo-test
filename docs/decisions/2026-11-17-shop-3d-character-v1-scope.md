@@ -7,9 +7,9 @@
 > 2026-11-30. (The cosmetic-Shop-in-V1 part of this record is separate and not changed by that
 > note.)
 >
-> **أُجِّل إلى الإصدار الثاني (Version 2):** قرار الشخصيات ثلاثية الأبعاد (3D characters) لم يعد
-> ضمن نطاق الإصدار الأول؛ التفاصيل في `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`،
-> والنص الأصلي محفوظ دون تغيير.
+> **Deferred to product Version 2 (owner ruling 2026-11-30):** the 3D character decision is no
+> longer V1 scope; see `docs/decisions/2026-11-30-3d-characters-deferred-to-v2.md`. Original text
+> is retained verbatim.
 
 - **Date:** 2026-11-17
 - **Status:** DECIDED (owner ruling, 2026-11-17, recorded the same day) — **3D characters
