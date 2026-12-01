@@ -3,6 +3,8 @@ package com.estemshan.game.data
 import com.estemshan.engine.GameSession
 import com.estemshan.services.CoroutineMatchScheduler
 import com.estemshan.services.CallableDecisionTimeout
+import com.estemshan.services.CallableDisconnectVote
+import com.estemshan.services.DisconnectVotePort
 import com.estemshan.services.CallableMatchmaking
 import com.estemshan.services.CallableRankDownJoin
 import com.estemshan.services.CallableSeatReclaim
@@ -23,6 +25,9 @@ import com.estemshan.services.RoomPort
 import com.estemshan.services.RoomService
 import com.estemshan.services.SeatReclaimPort
 import com.estemshan.services.SettlementPort
+import com.estemshan.services.VoteKickReadPort
+import com.estemshan.services.VoteKickReadService
+import com.estemshan.services.VoteKickService
 import com.estemshan.services.session.AuthPort
 import com.estemshan.services.session.GameSessionBridge
 import com.estemshan.services.session.GameSessionPort
@@ -197,6 +202,19 @@ object OnlineServices {
       profileMatchSync = players::setCurrentMatchId,
     )
   }
+
+  /**
+   * S60 — live Vote Kick state. All three seams read FirebaseModule, so they
+   * stay lazy for the same reason as [auth]: a JVM test must be able to touch
+   * [scheduler] before any Android Context exists.
+   */
+  val voteKickRead: VoteKickReadPort by lazy {
+    VoteKickReadService.firestore(FirebaseModule.db, auth)
+  }
+  val voteKicks: VoteKickService by lazy { VoteKickService(FirebaseModule.db, auth) }
+
+  /** S74 — the disconnect-vote callables. Lazy for the same reason as [timeouts]. */
+  val disconnectVotes: DisconnectVotePort by lazy { CallableDisconnectVote(FirebaseModule.functions) }
 
   /**
    * The Real Lobby's room seam. Lazy for the same reason as [auth]: building

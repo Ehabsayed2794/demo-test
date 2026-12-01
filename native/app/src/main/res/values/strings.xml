@@ -134,6 +134,26 @@
   -->
   <string name="online_seat_borrowed">The bot is playing your seat while you\'re away. It hands the seat back as soon as the trick finishes.</string>
 
+  <!-- S60/S74/S7 — in-match decisions. The services decide all eligibility. -->
+  <string name="online_vote_kick_title">Vote Kick</string>
+  <string name="online_vote_kick_target">Voting to remove: %1$s</string>
+  <string name="online_vote_kick_tally">Yes %1$d · No %2$d · Eligible %3$d</string>
+  <string name="online_vote_kick_yes">Yes, remove</string>
+  <string name="online_vote_kick_no">No, keep</string>
+  <string name="online_vote_kick_already_voted">You have already voted.</string>
+  <string name="online_vote_kick_open">Open a Vote Kick</string>
+  <string name="online_vote_kick_reason">Reason</string>
+  <string name="online_vote_kick_confirm">Open vote</string>
+  <string name="online_disconnect_prompt">A player disconnected. Continue with the bot or wait?</string>
+  <string name="online_disconnect_continue">Continue with bot</string>
+  <string name="online_disconnect_wait">Wait</string>
+  <string name="online_disconnect_waiting">Waiting %1$ds</string>
+  <string name="online_takeover_removed">Your seat was removed after repeated inactivity.</string>
+  <string name="online_leave_confirm_title">Leave this match?</string>
+  <string name="online_leave_confirm_body">You will be counted as having left.</string>
+  <string name="online_leave_cancel">Stay</string>
+  <string name="online_leave_confirm">Leave</string>
+
   <!-- S36 — Create Game: the host's five match-scoped selections. -->
   <string name="create_game_title">Create Game</string>
   <string name="create_game_subtitle">Configure · Private room</string>

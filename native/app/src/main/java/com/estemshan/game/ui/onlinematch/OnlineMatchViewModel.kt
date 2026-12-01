@@ -7,6 +7,7 @@ import com.estemshan.engine.BiddingOutcome
 import com.estemshan.engine.BiddingPhase
 import com.estemshan.engine.Card
 import com.estemshan.engine.DEFAULT_SEATS
+import com.estemshan.engine.DisconnectVoteChoice
 import com.estemshan.engine.EmitResult
 import com.estemshan.engine.GameSession
 import com.estemshan.engine.HandAuthority
@@ -47,15 +48,19 @@ import com.estemshan.services.generalPassWindowDefect
 import com.estemshan.services.GeneralPassWindowDefect
 import com.estemshan.services.Heartbeat
 import com.estemshan.services.DecisionTimeoutPort
+import com.estemshan.services.DisconnectVotePort
 import com.estemshan.services.DecisionWindow
 import com.estemshan.services.PlayerPort
 import com.estemshan.services.SeatReclaimPort
 import com.estemshan.services.SettlementPort
+import com.estemshan.services.VoteKickReadPort
+import com.estemshan.services.VoteKickService
 import com.estemshan.services.ROUND_CARD_TOTAL
 import com.estemshan.services.model.BiddingActionInput
 import com.estemshan.services.model.BiddingLogEntry
 import com.estemshan.services.model.MatchDoc
 import com.estemshan.services.model.Reasons
+import com.estemshan.services.model.VoteKickDoc
 import com.estemshan.services.session.MatchStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
@@ -65,6 +70,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -122,6 +128,12 @@ class OnlineMatchViewModel(
   private val timeouts: DecisionTimeoutPort = OnlineServices.timeouts,
   private val reclaims: SeatReclaimPort = OnlineServices.reclaims,
   private val settlements: SettlementPort = OnlineServices.settlements,
+  // Null defaults keep JVM tests hermetic: touching OnlineServices here would
+  // build Firebase objects before any Android Context exists. Production
+  // resolves the real port lazily at first use, after MainActivity.init.
+  private val voteKickRead: VoteKickReadPort? = null,
+  private val voteKicks: VoteKickService? = null,
+  private val disconnectVotes: DisconnectVotePort? = null,
 ) : ViewModel() {
 
   private val _state = MutableStateFlow<MatchUiState>(MatchUiState.Connecting)
@@ -161,6 +173,16 @@ class OnlineMatchViewModel(
   val borrowedSeats: StateFlow<Set<String>> = _borrowedSeats.asStateFlow()
 
   /**
+   * S60/S74/S7 decision UI, outside trick/bidding state. Vote Kick arrives
+   * through the services read port; the disconnect marker and 7th-removal
+   * provenance come off the same match document this VM already mirrors.
+   * Pure projection: no rule re-derivation and no charge logic in app.
+   */
+  private val _voteKickDoc = MutableStateFlow<VoteKickDoc?>(null)
+  private val _decisions = MutableStateFlow(MatchDecisionUi())
+  val decisions: StateFlow<MatchDecisionUi> = _decisions.asStateFlow()
+
+  /**
    * S19's staleness derivation — document progress + the local clock. Pure:
    * the only timer state lives in the alarm below.
    */
@@ -195,6 +217,10 @@ class OnlineMatchViewModel(
    * the whole match.
    */
   private var reclaimPoll: Job? = null
+
+  /** The one live Vote Kick listener and the one WAIT countdown for this binding. */
+  private var voteKickUnsubscribe: (() -> Unit)? = null
+  private var waitAlarm: Job? = null
 
   /** The running lastSeenAt cadence, dropped with the binding. */
   private var heartbeatJob: Job? = null
@@ -311,6 +337,7 @@ class OnlineMatchViewModel(
     rejection = null
     rejectionVersion = null
     handle = adapter.subscribeToMatch(matchId, listener, localSeatId = null)
+    startDecisionObservation(matchId)
 
     // S19: the one activity signal the frozen rules let a player emit, on
     // their OWN doc. Starts with the binding and drops with it.
@@ -347,6 +374,98 @@ class OnlineMatchViewModel(
     settlementJob = null
     matchId = null
     boundSeat = null
+    clearDecisionObservation()
+  }
+
+  // ── S60 / S74 / S7 decision UI ────────────────────────────────────────
+
+  /** Bind the read-only Vote Kick listener for this match, replacing any old one. */
+  private fun startDecisionObservation(matchId: String) {
+    viewModelScope.launch(worker) {
+      val unsub = try {
+        (voteKickRead ?: OnlineServices.voteKickRead).listenVoteKick(
+          matchId = matchId,
+          onUpdate = { vote ->
+            _voteKickDoc.value = vote
+            refreshDecisions(boundSeat)
+          },
+          onError = { _voteKickDoc.value = null },
+        )
+      } catch (_: Throwable) {
+        // Fail open: the match keeps playing; no Vote Kick panel is shown.
+        _voteKickDoc.value = null
+        return@launch
+      }
+      voteKickUnsubscribe?.invoke()
+      voteKickUnsubscribe = unsub
+    }
+  }
+
+  private fun clearDecisionObservation() {
+    voteKickUnsubscribe?.invoke()
+    voteKickUnsubscribe = null
+    waitAlarm?.cancel()
+    waitAlarm = null
+    _voteKickDoc.value = null
+    _decisions.value = MatchDecisionUi()
+  }
+
+  /** Re-project from the last document + the live vote; arm the WAIT tick if needed. */
+  private fun refreshDecisions(seat: String? = boundSeat) {
+    _decisions.value = buildMatchDecisionUi(lastDoc, _voteKickDoc.value, seat, clock())
+    val waitUntil = _decisions.value.disconnectVote
+      ?.takeIf { it.isWaiting }
+      ?.deadlineMillis
+    if (waitUntil == null) {
+      waitAlarm?.cancel()
+      waitAlarm = null
+      return
+    }
+    if (waitAlarm != null) return
+    waitAlarm = viewModelScope.launch(worker) {
+      while (isActive) {
+        delay(1_000L)
+        if (_decisions.value.disconnectVote?.isWaiting != true) break
+        refreshDecisions(seat)
+      }
+      waitAlarm = null
+    }
+  }
+
+  /** Open a Vote Kick from the current claimed scores — the service gates eligibility. */
+  fun openVoteKick(targetSeat: String, reason: String) {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching {
+        val standings = lastDoc?.finalScores ?: emptyMap()
+        (voteKicks ?: OnlineServices.voteKicks).openVoteKick(matchId, targetSeat, reason, standings)
+      }
+    }
+  }
+
+  /** Cast YES/NO on the current Vote Kick. */
+  fun castVoteKick(choice: String) {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (voteKicks ?: OnlineServices.voteKicks).castVoteKick(matchId, choice) }
+    }
+  }
+
+  /** Leave the active match; the navigation effect follows the echo. */
+  fun leaveMatch() {
+    val id = matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { store.leaveMatch(id) }
+      _state.value = MatchUiState.NotInMatch
+    }
+  }
+
+  /** Cast CONTINUE/WAIT on the open disconnect ballot. */
+  fun castDisconnectVote(choice: DisconnectVoteChoice) {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (disconnectVotes ?: OnlineServices.disconnectVotes).cast(matchId, choice) }
+    }
   }
 
   override fun onCleared() {
@@ -520,6 +639,7 @@ class OnlineMatchViewModel(
     }
 
     lastDoc = doc
+    refreshDecisions(seat)
     alignToDoc(doc, seat)
     ensureDealAndHand(doc, seat)
     replayBidding(snapshot, doc)

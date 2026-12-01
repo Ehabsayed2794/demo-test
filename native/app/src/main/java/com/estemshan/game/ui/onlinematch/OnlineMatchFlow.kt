@@ -4,15 +4,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +105,9 @@ fun OnlineMatchScreen(vm: OnlineMatchViewModel, onLeft: () -> Unit) {
   // match document. The chip marks them for every seat; the banner below is
   // for the one player whose own seat is among them.
   val borrowedSeats by vm.borrowedSeats.collectAsStateWithLifecycle()
+  val decisions by vm.decisions.collectAsStateWithLifecycle()
+  val showVoteKickOpen = remember { mutableStateOf(false) }
+  val showLeaveConfirm = remember { mutableStateOf(false) }
   val ourSeat = (state as? MatchUiState.Bidding)?.userSeat
     ?: (state as? MatchUiState.Table)?.userSeat
   val ourSeatIsBorrowed = ourSeat != null && ourSeat in borrowedSeats
@@ -184,6 +190,54 @@ fun OnlineMatchScreen(vm: OnlineMatchViewModel, onLeft: () -> Unit) {
       OnlineMatchOverlay(
         label = stringResource(R.string.online_reconnecting),
         body = stringResource(R.string.online_reconnecting_body),
+      )
+    }
+    // S60/S74/S7: non-blocking decision UI. It never replaces the game screen.
+    DecisionMarkers(
+      decisions,
+      Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 64.dp),
+    )
+    DecisionCards(
+      decisions = decisions,
+      onVoteKick = vm::castVoteKick,
+      onDisconnect = vm::castDisconnectVote,
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 112.dp),
+    )
+    if (ourSeat != null && state !is MatchUiState.MatchComplete && state !is MatchUiState.NotInMatch) {
+      Row(
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(onClick = { showVoteKickOpen.value = true }) {
+          Text(stringResource(R.string.online_vote_kick_open))
+        }
+        OutlinedButton(onClick = { showLeaveConfirm.value = true }) {
+          Text(stringResource(R.string.online_leave_match))
+        }
+      }
+    }
+    if (showVoteKickOpen.value) {
+      VoteKickOpenDialog(
+        onDismiss = { showVoteKickOpen.value = false },
+        onOpen = { target, reason ->
+          showVoteKickOpen.value = false
+          vm.openVoteKick(target, reason)
+        },
+      )
+    }
+    if (showLeaveConfirm.value) {
+      LeaveMatchDialog(
+        onDismiss = { showLeaveConfirm.value = false },
+        onConfirm = {
+          showLeaveConfirm.value = false
+          vm.leaveMatch()
+        },
       )
     }
   }
