@@ -78,6 +78,26 @@
   <string name="online_opponent_away">فصل</string>
   <string name="online_seat_borrowed">إنت غايب؟ البوت هيلعب مكانك لحد ما ترجع! 🤖</string>
 
+  <!-- قرارات جوه المباراة: التصويت لطرد لاعب، الانقطاع، والإزالة بالتكرار. -->
+  <string name="online_vote_kick_title">تصويت طرد</string>
+  <string name="online_vote_kick_target">بيصوّتوا لطرد: %1$s</string>
+  <string name="online_vote_kick_tally">أيوه %1$d · لا %2$d · المؤهلين %3$d</string>
+  <string name="online_vote_kick_yes">أيوه، اتطرد</string>
+  <string name="online_vote_kick_no">لا، يفضل</string>
+  <string name="online_vote_kick_already_voted">إنت صوّت بالفعل.</string>
+  <string name="online_vote_kick_open">افتح تصويت طرد</string>
+  <string name="online_vote_kick_reason">السبب</string>
+  <string name="online_vote_kick_confirm">افتح التصويت</string>
+  <string name="online_disconnect_prompt">لاعب انقطع منه النت. نكمّل بالبوت ولا نستناه؟</string>
+  <string name="online_disconnect_continue">كمّل بالبوت</string>
+  <string name="online_disconnect_wait">استنّى</string>
+  <string name="online_disconnect_waiting">بنتسنّى %1$d ثانية</string>
+  <string name="online_takeover_removed">اتشال مقعدك بعد غياب متكرر.</string>
+  <string name="online_leave_confirm_title">عايز تسيب المباراة؟</string>
+  <string name="online_leave_confirm_body">هيتحسب إنك سيبت.</string>
+  <string name="online_leave_cancel">فضل</string>
+  <string name="online_leave_confirm">سيب</string>
+
   <string name="create_game_title">ظبّط البولة 🎴</string>
   <string name="create_game_subtitle">ظبط البولة زي ما تحب</string>
   <string name="create_game_section_game_type">طول البولة 🎴</string>
