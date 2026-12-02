@@ -120,6 +120,26 @@ checks that the AAR survives Android packaging:
 The debug APK is large because it is universal. A Play App Bundle splits native libraries by
 ABI; direct universal APKs and CI artifacts remain large.
 
+## Device check (single emulator)
+
+A headless AVD was created on `D:\AndroidAvd` (`estemshan_demo_d`, Pixel 6, Android 16 /
+API 36, `x86_64`) because the C: drive did not have the required ~7.4 GB. The single-device
+instrumented test `WebRtcVoiceEngineDeviceTest` then ran on it:
+
+- `:services:connectedDebugAndroidTest` with that class only — **1 test, 0 failures,
+  0 errors, 0 skipped** (suite 3.279 s, test 0.846 s).
+- Logcat evidence: `NativeLibrary: Loading native library: jingle_peerconnection_so`,
+  `JavaAudioDeviceModule: createAudioDeviceModule`, and the factory's signaling, network and
+  worker threads all reported ready.
+- The test asserts the microphone starts closed, opens only while push-to-talk is held, and
+  closes again on release.
+
+This proves the pinned AAR's native library loads and its audio device module can be created
+on a real Android runtime, and that the PTT mute is mechanical. It does **not** prove audio
+capture, playback, or that two devices can hear each other. The emulator overrides the audio
+sample rate to 8 kHz, which is an emulator limitation, not production behaviour. The
+two-device spike remains the gate before room integration.
+
 ## Risks and limits
 
 - **Size:** the AAR is ~47 MiB and contains four ABIs. A universal APK grows accordingly;
