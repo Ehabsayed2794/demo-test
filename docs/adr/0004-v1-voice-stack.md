@@ -3,15 +3,17 @@
 - **Status:** **ACCEPTED** on scope, vendor and billing by the owner (2026-12-02; O-12 closed in
   `docs/decisions/OPEN_QUESTIONS.md` and `docs/decisions/2026-12-01-owner-scope-and-stage0-rulings.md`,
   voice follow-up). The WebRTC artifact below is the **selected implementation choice** for R21;
-  the Firebase plan was verified **Spark** by the owner on 2026-12-02, and the AAR still needs the
-  one-off audit before voice code merges.
+  the Firebase plan was verified **Spark** by the owner on 2026-12-02, and the one-off AAR audit
+  passed on 2026-12-02 (`docs/implementation/Voice_WebRTC_AAR_Audit.md`). The two-device audio
+  spike and the licence-notice surface remain before release.
 - **Date:** 2026-12-02
 - **Decides:** which WebRTC Android artifact V1 voice uses, where its signaling lives, and what
   voice is forbidden to write. It does **not** re-open provider, scope or billing: those were
   settled in 2026-09-21 (V1–V5) and re-confirmed on 2026-12-02.
 - **Related:** R21 in `docs/NATIVE_V1_PLAN_AND_ESTIMATE.md` lines 1158/1292; O-12 / Q42 in
   `docs/NATIVE_V1_IMPLEMENTATION_PLAN_V2.md`; research report
-  `docs/research/2026-12-02-voice-provider-search.md`; 2026-12-02 D6 service-identity follow-up
+  `docs/research/2026-12-02-voice-provider-search.md`; R21 audit record
+  `docs/implementation/Voice_WebRTC_AAR_Audit.md`; 2026-12-02 D6 service-identity follow-up
   (no static shared secret).
 
 ## Context
@@ -82,11 +84,15 @@ The 2026-12-02 research (primary sources only) found that:
 
 ### Engineering consequences
 
-- Pin the exact AAR version; run the R21 one-off audit (embedded licence notice, checksum,
-  API surface) and record the result here before merging the voice code.
+- Pin the exact AAR version; the R21 one-off audit **passed on 2026-12-02** — checksum matches
+  Maven Central, all four ABIs are present, the 64-bit `PT_LOAD` segments are 16 KiB-aligned, the
+  manifest declares no permissions/components, and the expected `org.webrtc` APIs are present.
+  Record: `docs/implementation/Voice_WebRTC_AAR_Audit.md`.
 - Licence note: the published POM declares **BSD-3-Clause**, while the `webrtc-sdk/android`
-  repository's `LICENSE` file says **MIT**. Both are permissive; the audit must state which
-  notice governs the shipped AAR. The Infobip and GetStream fallbacks declare Apache-2.0.
+  repository's `LICENSE` file says **MIT**. Both are permissive; the audit treats the native
+  WebRTC code as BSD-3-Clause and the build wrapper as MIT, so **both notices must ship** in a
+  user-accessible licences/notices surface before release. The app has no such surface yet. The
+  Infobip and GetStream fallbacks declare Apache-2.0.
 - The app must add `com.google.firebase:firebase-database-ktx` and disconnect from Realtime
   Database when the player leaves the room, so the 100-connection budget is not wasted.
 - Push-to-talk and "muted by default" must be demonstrably true at runtime; the Play Console

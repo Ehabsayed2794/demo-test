@@ -1,0 +1,125 @@
+# WebRTC AAR audit (R21) — `io.github.webrtc-sdk:android:150.7871.09`
+
+- **Date:** 2026-12-02
+- **Scope:** the one-off supply-chain audit required by **R21** before the V1 voice code
+  merges. It checks the exact artifact pinned by `docs/adr/0004-v1-voice-stack.md`; it does
+  not test audio between devices.
+- **Result:** **PASS** for the artifact itself. Two follow-ups remain outside this audit:
+  the two-device audio spike, and shipping the licence notices listed below.
+- **Artifact:** `io.github.webrtc-sdk:android:150.7871.09`, packaging `aar`, from Maven
+  Central.
+- **Upstream release:** `webrtc-sdk/android` tag `v150.7871.09`, published 2026-11-26
+  (`https://github.com/webrtc-sdk/android/releases/tag/v150.7871.09`).
+
+## Integrity
+
+| Check | Value |
+|---|---|
+| AAR size | 49,182,999 bytes (~46.9 MiB) |
+| SHA-256 | `a8698a45acc3e796b0a37b1abc89f662527c52093f473320428e55c0ca67c905` |
+| SHA-1 | `9bb8c31b48f946125ef3f467ee2f8240a9014ff3` |
+| Maven Central SHA-1 | `9bb8c31b48f946125ef3f467ee2f8240a9014ff3` — **matches** |
+| Gradle module metadata | none published (`.module` returns 404); plain POM only |
+| POM runtime dependencies | **none** (the POM declares no `<dependencies>`) |
+
+The checksum was taken from the `.aar.sha1` file Maven Central publishes beside the
+artifact, then compared with a locally computed SHA-1. A matching checksum proves the
+download is the file Maven Central recorded; it does not by itself prove the publisher is
+trustworthy. The publisher identity is therefore recorded separately below.
+
+## Publisher and licence
+
+- **POM:** `url` and `scm` point to `https://github.com/webrtc-sdk/android`; developer id
+  `webrtc-sdk`.
+- **POM licence:** **BSD-3-Clause**.
+- **Upstream repository `LICENSE`:** **MIT** (Copyright (c) 2023 WebRTC SDKs).
+- The AAR's own `AndroidManifest.xml` header says the files are covered by a BSD-style
+  licence, and the binary is the WebRTC native stack, which is BSD-3-Clause upstream. The
+  repository's MIT licence covers the SDK's build wrapper.
+- **Both are permissive.** The safe reading is that the shipped AAR contains BSD-3-Clause
+  WebRTC code with an MIT-licensed wrapper, so the app should carry **both** notices.
+- **Release gate:** the app currently has no third-party-licences screen or notice file.
+  Before publishing, add the WebRTC BSD-3-Clause notice and the SDK MIT notice to a
+  user-accessible licences/notices surface. This is a release-task, not a blocker for the
+  local spike.
+
+## What is inside the AAR
+
+`AndroidManifest.xml` (plain XML, 629 bytes):
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.webrtc">
+  <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="23" />
+</manifest>
+```
+
+- **No permissions**, **no services**, **no receivers**, **no providers**, **no activities**.
+  The app's own manifest declares `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` and
+  `ACCESS_NETWORK_STATE`; none of them come from this AAR.
+- `minSdkVersion="21"`, below the app's `minSdk 26`, so no manifest merge conflict.
+
+Native libraries (`jni/`):
+
+| ABI | `libjingle_peerconnection_so.so` | ELF class | `PT_LOAD` alignment |
+|---|---:|---|---|
+| `arm64-v8a` | 12,298,352 bytes | 64-bit | `0x4000` (16 KiB) |
+| `armeabi-v7a` | 6,813,356 bytes | 32-bit | `0x1000` (4 KiB) |
+| `x86` | 12,825,448 bytes | 32-bit | `0x1000` (4 KiB) |
+| `x86_64` | 16,173,840 bytes | 64-bit | `0x4000` (16 KiB) |
+
+- All four Android ABIs are present, so the app will not fail to load `libjingle` on a
+  normal phone or either emulator architecture.
+- The 64-bit libraries' **loadable segments are 16 KiB-aligned**, which is the Android 15+
+  / Play 16 KiB page-size requirement. (The 32-bit libraries use 4 KiB, which is correct for
+  32-bit devices.)
+- The ELF `DT_NEEDED` entries are only the normal Android system libraries:
+  `libEGL.so`, `libdl.so`, `libm.so`, `liblog.so` and `libc.so`. No unexpected
+  third-party `.so` is bundled and no non-public platform library is a hard dependency.
+  (Printable strings also mention `libandroid.so` and `libnetd_client.so`; neither is in
+  the dynamic dependency list, so neither must resolve at load time.)
+
+Java classes (`classes.jar`, 1,070,498 bytes):
+
+- Only two package roots: `org/webrtc` and `org/jni_zero`.
+- The APIs the V1 code uses are present: `PeerConnectionFactory`, `PeerConnection`,
+  `AudioSource`, `AudioTrack`, `MediaConstraints`, and
+  `org.webrtc.audio.JavaAudioDeviceModule`.
+- No `R.txt`, `proguard.txt`, consumer rules or licence file is packaged in the AAR.
+
+## How it was checked
+
+1. Download the AAR and its `.sha1` from Maven Central.
+2. Compute SHA-256 and SHA-1 locally; compare SHA-1 with Maven Central.
+3. Unpack the AAR and inspect every file.
+4. Read `AndroidManifest.xml` directly (it is plain XML, not binary).
+5. List `classes.jar` entries and confirm the expected `org.webrtc` APIs exist.
+6. Parse each ELF file's program headers and check `PT_LOAD` alignment.
+7. Parse each ELF file's `.dynamic` section and list its `DT_NEEDED` entries.
+8. Read the POM, the upstream release, and the repository `LICENSE`.
+
+The commands used are ordinary downloads, `tar` extraction, `Get-FileHash`, `aapt`/XML
+inspection and a small ELF header reader. No device, Firebase project or credential was
+needed.
+
+## Risks and limits
+
+- **Size:** the AAR is ~47 MiB and contains four ABIs. A universal APK grows accordingly;
+  Play App Bundle splits by ABI, but direct APKs and CI artifacts stay large. Revisit ABI
+  filters only if the size becomes a real distribution problem.
+- **Supply chain:** this is a community republish, not an official Google Maven artifact.
+  The exact version is pinned and checksum-verified, and the fallbacks are documented in
+  ADR 0004. A future upgrade must repeat this audit rather than float the version.
+- **No audio proof:** this audit says the binary is the expected, complete, correctly
+  aligned WebRTC build. It does **not** prove that two devices can hear each other. That is
+  the separate spike.
+- **No TURN:** symmetric-NAT pairs will fail to connect in V1; this is the accepted
+  ADR 0004 state, not an artifact defect.
+- **Licence ambiguity:** the POM and repository `LICENSE` disagree (BSD-3 vs MIT); both are
+  permissive and both notices should ship, as recorded above.
+
+## Decision
+
+Keep `io.github.webrtc-sdk:android:150.7871.09` pinned. R21's artifact audit is satisfied;
+the remaining gates are the two-device audio spike and the licence-notice surface before
+release.
