@@ -102,6 +102,24 @@ The commands used are ordinary downloads, `tar` extraction, `Get-FileHash`, `aap
 inspection and a small ELF header reader. No device, Firebase project or credential was
 needed.
 
+## Packaging check (debug APK)
+
+The dependency is wired through `:services`, which `:app` already consumes, so this also
+checks that the AAR survives Android packaging:
+
+- `:app:assembleDebug` — **BUILD SUCCESSFUL**.
+- APK size: **68,603,531 bytes** (~65.4 MiB), a debug universal APK with all four ABIs.
+- `aapt dump badging`: `native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'`.
+- `zipalign -c -P 16 -v 4`: all four `libjingle_peerconnection_so.so` entries report
+  **`(OK)`**, and the APK reports **`Verification succesful`** — the packaged libraries keep
+  their 16 KiB alignment.
+- The manifest declares `RECORD_AUDIO` but marks the microphone as
+  **not required** (`uses-feature-not-required`), so a device without a microphone can still
+  install the game and play text-only rooms.
+
+The debug APK is large because it is universal. A Play App Bundle splits native libraries by
+ABI; direct universal APKs and CI artifacts remain large.
+
 ## Risks and limits
 
 - **Size:** the AAR is ~47 MiB and contains four ABIs. A universal APK grows accordingly;
