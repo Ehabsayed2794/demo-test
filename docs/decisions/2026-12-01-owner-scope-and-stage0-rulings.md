@@ -54,3 +54,14 @@ dedicated service account, verified through the Worker's existing RS256/JWKS ver
 subject allow-list. **No static shared secret** is used for these routes. Implementation and
 hermetic tests are in `native/worker`; the actual service-account identity and allow-list are
 still an owner provisioning step, and no credential is stored in this repository.
+
+## Follow-up ruling, 2026-12-02 — voice (O-12)
+
+The owner re-confirmed the **2026-09-21 voice decisions of record** in
+`docs/NATIVE_V1_PLAN_AND_ESTIMATE.md` §"Voice chat decisions of record":
+**push-to-talk only**, muted by default; casual rooms (and matches started from them) only,
+never Ranked; at most four speakers; **hard $0** with pure WebRTC on Android, free public STUN
+and signaling over the existing Firebase stack; **no recording, transcription or server-side
+audio storage**; no paid voice vendor. O-12 is therefore closed on vendor/billing/scope; the
+remaining technical task is the pinned WebRTC artifact source (R21 of the current plan), not a
+new provider decision.
