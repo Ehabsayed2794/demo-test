@@ -1,5 +1,7 @@
 package com.estemshan.game.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +29,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.estemshan.game.BuildConfig
 import com.estemshan.game.R
 import com.estemshan.game.ui.theme.EstemshanTheme
+
+/** The public web resource Play requires alongside the in-app deletion path. */
+private const val ACCOUNT_DELETION_WEB_URL =
+  "https://ehabsayed2794.github.io/demo-test/account-deletion/"
 
 /**
  * Minimal settings (spec 01): account, sound, logout, delete account.
@@ -62,6 +69,7 @@ fun SettingsScreen(
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
 ) {
+  val context = LocalContext.current
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -112,6 +120,13 @@ fun SettingsScreen(
       onClick = onDeleteAccount,
       modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.settings_delete_account)) }
+
+    TextButton(
+      onClick = {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_DELETION_WEB_URL)))
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_delete_account_web)) }
   }
 }
 

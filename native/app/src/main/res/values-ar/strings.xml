@@ -152,6 +152,7 @@
   <string name="settings_version">إصدار اللعبة</string>
   <string name="settings_logout">الخروج من الحساب 🚪</string>
   <string name="settings_delete_account">حذف الحساب</string>
+  <string name="settings_delete_account_web">اطلب الحذف من الموقع</string>
 
   <!-- V1 account deletion (owner ruling 2026-12-01 §6). -->
   <string name="delete_account_title">حذف الحساب</string>
