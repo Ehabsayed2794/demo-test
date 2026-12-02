@@ -26,10 +26,14 @@ import {
 } from "../src/do-rpc.js";
 
 const SERVICE_TOKEN = "service-token";
+const SERVICE_SUBJECT = "serviceAccounts/e9-test";
 const USER_AUTH = Object.freeze({ uid: "user-uid" });
 
+// Same shape as the Firebase verifier: the token's `sub` becomes `uid`.
 async function verifyToken(token) {
-  return token === "user-token" ? USER_AUTH : null;
+  if (token === "user-token") return USER_AUTH;
+  if (token === SERVICE_TOKEN) return Object.freeze({ uid: SERVICE_SUBJECT });
+  return null;
 }
 
 function jsonRes(body, status = 200) {
@@ -85,7 +89,7 @@ const SEED_BODY = Object.freeze({
 
 function envWith(namespace, extra = {}) {
   return {
-    SEED_SERVICE_TOKEN: SERVICE_TOKEN,
+    SERVICE_IDENTITY_SUBJECTS: SERVICE_SUBJECT,
     ...(namespace ? { MATCH_DO: namespace } : {}),
     ...extra,
   };
@@ -312,7 +316,7 @@ test("a valid Firebase id token is NOT a service token", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("an unconfigured SEED_SERVICE_TOKEN denies every service request (fail closed)", async () => {
+test("an empty SERVICE_IDENTITY_SUBJECTS allow-list denies every service request (fail closed)", async () => {
   const { namespace, calls } = fakeNamespace(async () => jsonRes({ ok: true }));
   const w = createWorker({ verifyToken });
 

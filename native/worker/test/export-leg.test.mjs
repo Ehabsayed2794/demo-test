@@ -37,10 +37,13 @@ import {
 } from "../src/d1-drain.js";
 
 const SERVICE_TOKEN = "service-token";
+const SERVICE_SUBJECT = "serviceAccounts/e9-test";
 const USER_AUTH = Object.freeze({ uid: "user-uid" });
 
 async function verifyToken(token) {
-  return token === "user-token" ? USER_AUTH : null;
+  if (token === "user-token") return USER_AUTH;
+  if (token === SERVICE_TOKEN) return Object.freeze({ uid: SERVICE_SUBJECT });
+  return null;
 }
 
 const OUTBOX_DDL = `CREATE TABLE IF NOT EXISTS match_outbox (
@@ -616,7 +619,7 @@ function serviceRequest(path, body, { token = SERVICE_TOKEN } = {}) {
 
 function envWith(d1) {
   return {
-    SEED_SERVICE_TOKEN: SERVICE_TOKEN,
+    SERVICE_IDENTITY_SUBJECTS: SERVICE_SUBJECT,
     ...(d1 ? { DB: d1 } : {}),
   };
 }

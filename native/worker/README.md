@@ -67,11 +67,13 @@ status on failure. This is the Firebase callable protocol; the Android client do
 protocol rewrite when the runtime moves.
 
 The three D6 routes are **not callables** (they are absent from `manifest.js`). They use
-`Authorization: Bearer <service token>` and the payload itself (no `{ data }` wrapper):
-`{ matchId, players }`, `{}` and `{ eventKeys }` respectively. They accept a service
-principal only — a Firebase id token is refused. The token is read from
-`env.SEED_SERVICE_TOKEN` and compared in constant time; if the secret is absent every service
-request is denied. Provisioning, rotation and any deploy remain owner gates; no secret is in
+`Authorization: Bearer <Firebase ID token for a service account>` and the payload itself
+(no `{ data }` wrapper): `{ matchId, players }`, `{}` and `{ eventKeys }` respectively.
+The Worker verifies the token with the same RS256/JWKS verifier the callables use and then
+pins the verified `sub` to `env.SERVICE_IDENTITY_SUBJECTS` (comma-separated service-account
+uids). A normal user id token is refused because its subject is not allow-listed. There is
+**no static shared secret**: no verifier or no allow-list means every service request is
+denied. Provisioning, subject choice and any deploy remain owner gates; no credential is in
 the repo.
 
 `MatchDO` is **not** publicly routable. It accepts only `POST /rpc/settle`,
@@ -119,8 +121,8 @@ lost-update issue:
 The E9 platform-eviction harness is manual-gated and must not run in CI:
 `node scripts/e9-platform-eviction.mjs --plan` prints the approval steps with no network or
 credential access. `--execute` additionally requires `--approve=E9-PLATFORM-EVICTION`,
-`E9_BASE_URL`, `SEED_SERVICE_TOKEN`, `--match` and `--profiles`; see the script header for the
-full owner-approved procedure.
+`E9_BASE_URL`, `SERVICE_ID_TOKEN` (a Firebase ID token for an allow-listed service account),
+`--match` and `--profiles`; see the script header for the full owner-approved procedure.
 
 No dependencies, no network. The tests use only Node built-ins (`node:test`, `node:assert`,
 `node:fs`, `node:path`, `node:sqlite`, `node:url`) and Node 22's global `Request`/`Response`.

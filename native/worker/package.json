@@ -8,7 +8,7 @@
     "node": "22"
   },
   "scripts": {
-    "test": "node --test test/d1-drain.test.mjs test/dispatch.test.mjs test/engine-wiring.test.mjs test/engine.test.mjs test/export-leg.test.mjs test/functions-bundle.test.mjs test/logging.test.mjs test/manifest.test.mjs test/router.test.mjs test/rp-apply.test.mjs test/seed-profiles.test.mjs test/verifier.test.mjs",
+    "test": "node --test test/d1-drain.test.mjs test/dispatch.test.mjs test/engine-wiring.test.mjs test/engine.test.mjs test/export-leg.test.mjs test/functions-bundle.test.mjs test/logging.test.mjs test/manifest.test.mjs test/router.test.mjs test/rp-apply.test.mjs test/seed-profiles.test.mjs test/service-auth.test.mjs test/verifier.test.mjs",
     "test:diagnostic": "node --test test/export-leg-lost-award.diagnostic.mjs",
     "e9:plan": "node scripts/e9-platform-eviction.mjs --plan",
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8799",
