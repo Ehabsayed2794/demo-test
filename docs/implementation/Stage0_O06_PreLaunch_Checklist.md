@@ -31,6 +31,15 @@
 8. **Step 4 — `reclaimOnce` on `TimeoutDb`** (or pinned fail-closed per D8). Not started.
 9. **Step 5 — Port the RP goldens** (`SettlementTest` RP, `SettlementLedgerTest`, `RpApplicationTest`) to real-SQLite evidence. Not started. (Current counts already green through the DoStorage/DoTimeout adapter tests; the full golden port is still open.)
 
+> **Pointer, 2026-12-02 (owner; the text above is history).** The owner accepted the E9 platform
+> evidence recorded in `docs/implementation/Stage0_E9_Recovery_Report.md`: a real DO on account B
+> was naturally evicted after >3 minutes idle and the DO→D1 outbox survived with two
+> `profileUpdate` events, one per seeded human seat. The acceptance is explicitly of **natural**
+> eviction — no dashboard-forced eviction or timestamp exists, and the settlement was staged by a
+> temporary fixture, not the app. The merge-gate condition that depended on E9 is therefore
+> **closed**; items 8–9 and the owner's final merge decision remain as written above. This pointer
+> does not deploy anything and does not merge PR #199 by itself.
+
 ## Internal Player ID — remaining phases
 
 10. **UID hygiene audit (owner ruling 3).** Verify **no** log line anywhere logs a uid or a payload: drain logs counts only (fixed 2026-11-09); `S62_*` lines print matchId/counts/kinds only. Grep the Worker/DO/core for anything else before launch.
