@@ -44,6 +44,8 @@ const EXPECTED_NAMES = [
   "cancelSearch",
   // S71 - the host-only "Play Unranked" conversion.
   "playUnranked",
+  // V1 account deletion (owner ruling 2026-12-01 §6).
+  "deleteAccount",
 ].sort();
 
 let failures = 0;
@@ -175,13 +177,13 @@ check(
 // --- 5. Exact match against the canonical 16 -------------------------------
 const manifestArray = [...manifestKeys].sort();
 check(
-  "Kotlin @JsName set equals canonical 16",
+  "Kotlin @JsName set equals canonical exports",
   kotlinArray.join(",") === EXPECTED_NAMES.join(",") &&
     kotlinArray.length === EXPECTED_NAMES.length,
   kotlinArray.join(", "),
 );
 check(
-  "manifest key set equals canonical 16",
+  "manifest key set equals canonical exports",
   manifestArray.join(",") === EXPECTED_NAMES.join(",") &&
     manifestArray.length === EXPECTED_NAMES.length,
   manifestArray.join(", "),
