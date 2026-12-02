@@ -28,6 +28,7 @@ const exported = {
   resolveDisconnectVote: kotlin.resolveDisconnectVote,
   castDisconnectVote: kotlin.castDisconnectVote,
   restoreDisconnectedSeat: kotlin.restoreDisconnectedSeat,
+  deleteAccount: kotlin.deleteAccount,
   getMyRankedProfile: kotlin.getMyRankedProfile,
   getRankedLeaderboard: kotlin.getRankedLeaderboard,
   scheduledSeasonReset: kotlin.scheduledSeasonReset,

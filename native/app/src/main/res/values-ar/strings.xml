@@ -151,6 +151,16 @@
   <string name="settings_sound_off">مقفول 🔇</string>
   <string name="settings_version">إصدار اللعبة</string>
   <string name="settings_logout">الخروج من الحساب 🚪</string>
+  <string name="settings_delete_account">حذف الحساب</string>
+
+  <!-- V1 account deletion (owner ruling 2026-12-01 §6). -->
+  <string name="delete_account_title">حذف الحساب</string>
+  <string name="delete_account_body">هيحذف بروفايلك وسيرش و ريفورز الحساب من اللعبة. هذا ما يمكن تراجعه.</string>
+  <string name="delete_account_confirm">احذفه نهائيًا</string>
+  <string name="delete_account_cancel">إلغاء</string>
+  <string name="delete_account_deleting">بيحذف حسابك…</string>
+  <string name="delete_account_error">مشقتش تحذف الحساب. %1$s</string>
+  <string name="delete_account_retry">جرّب تاني</string>
 
   <string name="bidding_title">الجولة %1$d · المزاد</string>
   <string name="bidding_step_dash">الخطوة ١ من ٤ · الداش كول</string>

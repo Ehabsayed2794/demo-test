@@ -238,6 +238,16 @@
   <!-- %1$s is the app's version name, e.g. 0.1.0. -->
   <string name="settings_version">Version %1$s</string>
   <string name="settings_logout">Log out</string>
+  <string name="settings_delete_account">Delete account</string>
+
+  <!-- V1 account deletion (owner ruling 2026-12-01 §6). -->
+  <string name="delete_account_title">Delete account</string>
+  <string name="delete_account_body">This permanently removes your player profile, your search and reward records, and your sign-in. This can\'t be undone.</string>
+  <string name="delete_account_confirm">Delete permanently</string>
+  <string name="delete_account_cancel">Cancel</string>
+  <string name="delete_account_deleting">Deleting your account…</string>
+  <string name="delete_account_error">We couldn\'t delete the account. %1$s</string>
+  <string name="delete_account_retry">Try again</string>
 
   <!-- Bidding -->
   <!-- %1$d is the round number. -->

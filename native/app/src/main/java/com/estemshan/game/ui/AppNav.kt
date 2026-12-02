@@ -50,6 +50,7 @@ import com.estemshan.game.ui.quickmatch.QuickMatchViewModel
 import com.estemshan.game.ui.quickmatch.quickMatchGraph
 import com.estemshan.game.ui.room.RoomScreen
 import com.estemshan.game.ui.room.RoomViewModel
+import com.estemshan.game.ui.settings.DeleteAccountRoute
 import com.estemshan.game.ui.settings.SettingsRoute
 import com.estemshan.game.ui.sound.LocalSfx
 import com.estemshan.game.ui.sound.ProvideSoundManager
@@ -319,6 +320,18 @@ fun EstemshanNav() {
           onSignOut = {
             vm.signOut()
             nav.navigate(Routes.LOGIN) { popUpTo(Routes.SETTINGS) { inclusive = true } }
+          },
+          onDeleteAccount = { nav.navigate(Routes.DELETE_ACCOUNT) },
+        )
+      }
+      composable(Routes.DELETE_ACCOUNT) {
+        DeleteAccountRoute(
+          onDeleted = {
+            // V1 (owner ruling 2026-12-01 §6): the callable removed the
+            // identity, so this process has to stop being that identity. Sign
+            // out and return to the login gate — nothing client-side deletes.
+            vm.signOut()
+            nav.navigate(Routes.LOGIN) { popUpTo(Routes.SPLASH) { inclusive = true } }
           },
         )
       }

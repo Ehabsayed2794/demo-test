@@ -217,6 +217,21 @@ object OnlineServices {
   val disconnectVotes: DisconnectVotePort by lazy { CallableDisconnectVote(FirebaseModule.functions) }
 
   /**
+   * V1 account deletion (owner ruling 2026-12-01 §6) — the `deleteAccount`
+   * callable, the ONE door from this process back into the caller's own
+   * account teardown. The Admin SDK inside the function is the only writer of
+   * the caller's player documents and Auth identity; the frozen rules still
+   * deny a client-side delete outright, so this seam exists so the UI's one
+   * delete flow runs through the same server-authoritative path every other
+   * authority write does.
+   *
+   * Lazy for the same reason as [timeouts]: it reads
+   * [FirebaseModule.functions], a computed getter over the Firebase singleton
+   * MainActivity initializes from an Android Context.
+   */
+  val deleteAccount: DeleteAccountPort by lazy { CallableDeleteAccount(FirebaseModule.functions) }
+
+  /**
    * The Real Lobby's room seam. Lazy for the same reason as [auth]: building
    * a [RoomService] reads [FirebaseModule.db], a computed getter over the
    * Firebase singleton that only [com.estemshan.game.MainActivity]
