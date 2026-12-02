@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- Debug-only: the WebRTC device test opens the microphone. Release
+       consumers of :services get RECORD_AUDIO from :app's manifest, so the
+       shipped AAR must not force the permission on every library consumer. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+</manifest>
