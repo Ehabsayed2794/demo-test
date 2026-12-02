@@ -21,6 +21,8 @@ import com.estemshan.functions.AuthorityError
 import com.estemshan.functions.DecisionClock
 import com.estemshan.functions.DoSettlementDb
 import com.estemshan.functions.DoTimeoutDb
+import com.estemshan.functions.exportEventsFromStore
+import com.estemshan.functions.seedProfilesIntoStore
 import com.estemshan.functions.UnwiredSettlementDb
 import com.estemshan.functions.UnwiredTimeoutDb
 import com.estemshan.functions.reclaimOnce
@@ -68,11 +70,13 @@ private fun isUnwired(sqlHandle: dynamic): Boolean = sqlHandle == null
  * wire spelling) — never a Kotlin exception object, whose property
  * visibility is not guaranteed on the JS side.
  *
- * Storage injection (O-06): the two DB-backed entry points take an explicit
- * third argument, `sqlHandle` — the raw `ctx.storage.sql` object under
- * workerd, a hand-rolled fake in tests, or `null` (the HTTP edge has no
- * database; it passes `null` and keeps the fail-closed 501 behaviour).
- * `null`/`undefined` is treated as unwired for caller convenience.
+ * Storage injection (O-06): the three decision entry points take an explicit
+ * third argument, `sqlHandle`; the two D6 substrate seams take it as their
+ * second argument (they have no user uid — the service caller is verified by
+ * the Worker before the hop). It is the raw `ctx.storage.sql` object under
+ * workerd, a `node:sqlite` shim in tests, or `null` (the HTTP edge has no
+ * database and fails closed). `null`/`undefined` is treated as unwired for
+ * caller convenience.
  */
 @JsExport
 @JsName("WorkerApi")
@@ -162,6 +166,45 @@ object WorkerApi {
             DecisionClock { (js("Date.now()") as Double).toLong() },
           )
         }
+      }
+    }
+
+  /**
+   * D6 seed leg (`/rpc/seedProfiles`). The Worker has already authenticated
+   * the service caller; it passes the verified payload and the DO's
+   * `ctx.storage.sql`. No uid/PII is logged — the only answer is a count.
+   * A null handle fails closed like every other storage-backed entry point.
+   */
+  @JsName("seedProfiles")
+  fun seedProfiles(data: dynamic, sqlHandle: dynamic): Promise<dynamic> =
+    ExportScope.promise {
+      guard {
+        if (isUnwired(sqlHandle)) {
+          throw AuthorityError(
+            "unimplemented",
+            "The Cloudflare storage layer is not wired in this build; the seed fails closed.",
+          )
+        }
+        seedProfilesIntoStore(sqlHandle, data)
+      }
+    }
+
+  /**
+   * D6 export leg (`/rpc/exportEvents`). Pure bounded read over the staged
+   * `profileUpdate` outbox rows; a null handle fails closed. Ack/pagination
+   * belongs to the Worker's own route — this seam never mutates rows.
+   */
+  @JsName("exportEvents")
+  fun exportEvents(data: dynamic, sqlHandle: dynamic): Promise<dynamic> =
+    ExportScope.promise {
+      guard {
+        if (isUnwired(sqlHandle)) {
+          throw AuthorityError(
+            "unimplemented",
+            "The Cloudflare storage layer is not wired in this build; the export fails closed.",
+          )
+        }
+        exportEventsFromStore(sqlHandle, data)
       }
     }
 }

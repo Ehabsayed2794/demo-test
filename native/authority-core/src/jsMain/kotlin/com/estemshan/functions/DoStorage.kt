@@ -239,25 +239,72 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
     // One kind today ('rankedLedger'); CORRECTED/APPLIED/FAILED are told apart
     // by the record's outcomeKind inside the payload, not by a second kind.
     val kind = "rankedLedger"
+    val matchId = resolved["matchId"] as String
+    // The sentinel was resolved into `resolved` above. Reuse that ONE
+    // timestamp for both the staging row and the corrections mirror (and
+    // therefore as the window's recency key) — two clocks here would let
+    // the two copies disagree about which correction is newer.
+    val occurredAt = (resolved["appendedAt"] as? Number)?.toLong() ?: nowMillis()
+    val payload = toJson(resolved)
     exec(
       sql,
       "INSERT OR IGNORE INTO match_outbox (event_key, kind, match_id, uid, payload, occurred_at) " +
         "VALUES (?, ?, ?, ?, ?, ?)",
-      docId, kind, resolved["matchId"] as String, settledBy, toJson(resolved), nowMillis(),
+      docId, kind, matchId, settledBy, payload, occurredAt,
     )
+    // R25: the DO's own materialised window, written in the same best-effort
+    // stretch as the ledger row. INSERT OR IGNORE on the deterministic docId
+    // keeps a redelivery from widening the detector's sample. Only CORRECTED
+    // rows are mirrored — exactly the Admin path's appendTargets rule.
+    if (resolved["outcomeKind"] == SettlementLedger.OUTCOME_CORRECTED) {
+      exec(
+        sql,
+        "INSERT OR IGNORE INTO corrections_window (event_key, match_id, payload, occurred_at) " +
+          "VALUES (?, ?, ?, ?)",
+        docId, matchId, payload, occurredAt,
+      )
+    }
   }
 
-  // The corrections window (R25) is fail-closed on the DO path until the
-  // post-D1 milestone wires a D1-backed window read; the core's detector
-  // catches this and logs, so it never changes a settlement outcome.
+  /**
+   * R25 (owner ruling 2026-12-01): the bounded, newest-first corrections
+   * window over the DO's OWN [corrections_window] table — no D1 call, and
+   * therefore nothing asynchronous in the settlement stretch. The Admin
+   * adapter reads its corrections-only Firestore collection with an
+   * orderBy/limit on the same resolved `appendedAt`; this is that read on
+   * the DO path.
+   *
+   * Fail-closed by shape: a row whose JSON cannot be parsed (or is not an
+   * object) throws [AuthorityError], which the best-effort detector catches
+   * and reports as `S62_LEDGER_READ_FAILED` — the settlement has already
+   * committed, so a corrupt window can only silence the diagnostic, never
+   * change the outcome. Non-correction rows (a hand-written row in this
+   * table) are dropped rather than trusted; a bounded read can only
+   * widen/shrink the detector's sample, never fabricate a signature.
+   */
   override suspend fun readCorrectionWindow(): List<Map<String, Any?>> {
-    throw AuthorityError(
-      "unimplemented",
-      "the corrections window is not available on the Durable Object path yet; it needs the D1 binding (O-06, post-provisioning milestone). The repeat detector stays silent here by design.",
-    )
+    val out = ArrayList<Map<String, Any?>>(SettlementLedger.DETECT_WINDOW)
+    for (row in rows(
+      sql,
+      "SELECT payload FROM corrections_window ORDER BY occurred_at DESC, event_key DESC LIMIT ?",
+      SettlementLedger.DETECT_WINDOW,
+    )) {
+      val record = parseRowJson(row["payload"], "correction")
+      if (record["outcomeKind"] == SettlementLedger.OUTCOME_CORRECTED) out.add(record)
+    }
+    return out
   }
 
   private class DoSettlementTx(private val sql: dynamic) : SettlementDb.SettlementTx {
+
+    /**
+     * The ABSOLUTE fields this stretch wrote to each seated profile, kept in
+     * commit order. They are staged as `profileUpdate` outbox rows when the
+     * claim lands — the same stretch, so a committed settlement can never
+     * export a pre-image and a replay (which returns before writeClaim)
+     * never stages a second copy.
+     */
+    private val pendingProfileUpdates = LinkedHashMap<String, Map<String, Any?>>()
 
     override suspend fun readClaim(matchId: String): Map<String, Any?>? =
       one(sql, "SELECT data FROM settlement_claim WHERE match_id = ?", matchId)?.let { row ->
@@ -299,6 +346,9 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
           "ON CONFLICT(uid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
         uid, toJson(merged), nowMillis(),
       )
+      // Copy: the caller may reuse its map after this call; the staged
+      // payload must be the values committed by THIS transaction.
+      pendingProfileUpdates[uid] = LinkedHashMap(fields)
     }
 
     override fun writeCorrection(
@@ -325,13 +375,167 @@ class DoSettlementDb(private val sql: dynamic) : SettlementDb {
       if (settledAt is ServerTimestampSentinel) {
         resolved["settledAt"] = nowMillis()
       }
+      val createdAt = nowMillis()
       exec(
         sql,
         "INSERT INTO settlement_claim (match_id, data, created_at) VALUES (?, ?, ?)",
-        matchId, toJson(resolved), nowMillis(),
+        matchId, toJson(resolved), createdAt,
       )
+      // D6 export substrate: one absolute-value profileUpdate row per
+      // human seat, staged in the SAME stretch as the claim. Replays never
+      // reach writeClaim, and the deterministic event_key + INSERT OR IGNORE
+      // make a duplicate delivery a no-op at the staging layer too.
+      val occurredAt = (resolved["settledAt"] as? Number)?.toLong() ?: createdAt
+      stageProfileUpdates(matchId, resolved["settledAt"], occurredAt)
+    }
+
+    private fun stageProfileUpdates(matchId: String, settledAt: Any?, occurredAt: Long) {
+      if (pendingProfileUpdates.isEmpty()) return
+      // Read the committed match document INSIDE this stretch (local SQL —
+      // no network, no await): `players[]` is the only authority on which
+      // seats are human. A uid occupying a seat but absent from `players`
+      // is a bot; the fold may have written a profile for it, but no
+      // account state exists to export, so it is skipped.
+      val row = one(sql, "SELECT data, version FROM match_state WHERE match_id = ?", matchId)
+        ?: throw AuthorityError(
+          "failed-precondition",
+          "profileUpdate staging: match '$matchId' vanished before its claim committed.",
+        )
+      val match = parseRowJson(row["data"], "match")
+      val humans = (match["players"] as? List<*>)?.mapNotNull { it as? String }?.toSet()
+        ?: emptySet()
+      val version = (row["version"] as? Number)?.toLong() ?: 0L
+      for ((uid, fields) in pendingProfileUpdates) {
+        if (uid !in humans) continue
+        val payload = linkedMapOf<String, Any?>(
+          "matchId" to matchId,
+          "uid" to uid,
+          "version" to version,
+          "settledAt" to settledAt,
+          "fields" to LinkedHashMap(fields),
+        )
+        exec(
+          sql,
+          "INSERT OR IGNORE INTO match_outbox (event_key, kind, match_id, uid, payload, occurred_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?)",
+          "profile:$matchId:$uid", "profileUpdate", matchId, uid, toJson(payload), occurredAt,
+        )
+      }
     }
   }
+}
+
+// ── D6 Worker seams (firebase-free, over the existing sql handle) ──────
+
+/** The Worker's export page is bounded independently of R25's DETECT_WINDOW. */
+internal const val PROFILE_EXPORT_PAGE_LIMIT = 100
+
+/**
+ * The Worker's match-id shape guard, mirroring `native/worker/src/callable.js`
+ * `isValidMatchId`: short, printable, no whitespace or path separators.
+ * Kept here so the authority core refuses a bad id even if a caller forgot
+ * to; the message never echoes the rejected value.
+ */
+private fun workerMatchIdOk(value: Any?): Boolean =
+  value is String && value.length in 1..128 &&
+    value.all { it.code in 0x21..0x7e && it != '/' && it != '\\' }
+
+/**
+ * `/rpc/seedProfiles` substrate: validate the trigger's envelope and upsert
+ * the supplied `players/{uid}` pre-images into the DO's OWN `profiles`
+ * table, idempotently by uid. No fetch, no Admin SDK, no ambient auth —
+ * the Worker has already authenticated the service caller and passes the
+ * verified payload plus `ctx.storage.sql`.
+ *
+ * Only uids in the match document's `players[]` are account holders. A uid
+ * that occupies a seat but is not in that roster is a bot: it is SKIPPED,
+ * never given a profile the fold could settle against. A match that is
+ * absent or has no readable roster fails closed — there is no way to tell
+ * humans from bots, so nothing is written. Malformed entries refuse the
+ * whole batch (one bad entry makes the seed untrustable), and no uid or
+ * profile field is echoed in an error or a log line.
+ */
+fun seedProfilesIntoStore(sql: dynamic, data: Any?): Map<String, Any?> {
+  val envelope = dynamicToKotlin(data) as? Map<*, *>
+    ?: throw AuthorityError("invalid-argument", "seedProfiles: the payload must be an object.")
+  val matchId = envelope["matchId"]
+  if (!workerMatchIdOk(matchId)) {
+    throw AuthorityError("invalid-argument", "seedProfiles: matchId is required.")
+  }
+  val row = one(sql, "SELECT data FROM match_state WHERE match_id = ?", matchId)
+    ?: throw AuthorityError("failed-precondition", "seedProfiles: the match does not exist.")
+  val match = parseRowJson(row["data"], "match")
+  val humans = (match["players"] as? List<*>)?.mapNotNull { it as? String }?.toSet()
+    ?: throw AuthorityError("failed-precondition", "seedProfiles: the match has no player roster.")
+  @Suppress("UNCHECKED_CAST")
+  val players = envelope["players"] as? List<*>
+    ?: throw AuthorityError("invalid-argument", "seedProfiles: players must be an array.")
+
+  var seeded = 0
+  var skipped = 0
+  for (entry in players) {
+    val player = entry as? Map<*, *>
+      ?: throw AuthorityError("invalid-argument", "seedProfiles: a player entry is malformed.")
+    val uid = player["uid"] as? String
+    if (uid.isNullOrBlank() || uid.length > 128) {
+      throw AuthorityError("invalid-argument", "seedProfiles: a player entry has no usable uid.")
+    }
+    @Suppress("UNCHECKED_CAST")
+    val profile = player["data"] as? Map<String, Any?>
+      ?: throw AuthorityError("invalid-argument", "seedProfiles: a player entry has no profile data.")
+    if (uid !in humans) {
+      skipped++
+      continue
+    }
+    exec(
+      sql,
+      "INSERT INTO profiles (uid, data, updated_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT(uid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+      uid, toJson(profile), nowMillis(),
+    )
+    seeded++
+  }
+  return linkedMapOf("ok" to true, "seeded" to seeded, "skipped" to skipped)
+}
+
+/**
+ * `/rpc/exportEvents` substrate: the bounded, oldest-first page of
+ * `profileUpdate` rows the settlement staged in `match_outbox` (the same
+ * rows the D3 alarm drains to D1 `ranked_events`). Absolute folded values
+ * only; no re-fold, no computation, no Firestore, no logging of uids.
+ *
+ * Delivery is at-least-once by design — a page is a read, never a mutation,
+ * so an apply-leg retry sees the same rows and the idempotent `event_key`
+ * makes re-applying them harmless. The caller owns pagination/ack; this
+ * seam deliberately does not delete rows.
+ */
+fun exportEventsFromStore(sql: dynamic, data: Any?): Map<String, Any?> {
+  if (data != null && dynamicToKotlin(data) !is Map<*, *>) {
+    throw AuthorityError("invalid-argument", "exportEvents: the payload must be an object.")
+  }
+  val rows = rows(
+    sql,
+    "SELECT event_key, match_id, uid, payload, occurred_at FROM match_outbox " +
+      "WHERE kind = ? ORDER BY occurred_at ASC, event_key ASC LIMIT ?",
+    "profileUpdate", PROFILE_EXPORT_PAGE_LIMIT + 1,
+  )
+  val hasMore = rows.size > PROFILE_EXPORT_PAGE_LIMIT
+  val events = rows.take(PROFILE_EXPORT_PAGE_LIMIT).map { row ->
+    // Fail closed on corrupt staged data rather than export a made-up
+    // pre-image; the message names no uid.
+    val payload = parseRowJson(row["payload"], "profileUpdate")
+    linkedMapOf<String, Any?>(
+      "eventKey" to row["event_key"] as String,
+      "kind" to "profileUpdate",
+      "matchId" to payload["matchId"],
+      "uid" to payload["uid"],
+      "version" to payload["version"],
+      "settledAt" to payload["settledAt"],
+      "fields" to payload["fields"],
+      "occurredAt" to (row["occurred_at"] as? Number)?.toLong(),
+    )
+  }
+  return linkedMapOf("ok" to true, "events" to events, "hasMore" to hasMore)
 }
 
 // ── shared-identity store ──────────────────────────────────────────────

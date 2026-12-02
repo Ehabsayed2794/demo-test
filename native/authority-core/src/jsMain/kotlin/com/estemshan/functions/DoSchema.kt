@@ -83,6 +83,23 @@ CREATE TABLE IF NOT EXISTS match_outbox (
   payload     TEXT NOT NULL,
   occurred_at INTEGER NOT NULL
 );
+-- R25 (owner ruling 2026-12-01): the DO-local corrections window. The
+-- Admin path materialises CORRECTED ledger rows into a second Firestore
+-- collection (`settlementCorrections`) in the same commit; this table is
+-- the DO-path mirror. `appendLedger` writes it in the SAME post-commit
+-- stretch as the `match_outbox` ledger row, resolving the record's
+-- `appendedAt` once and using it as the recency key, so the bounded
+-- newest-first read needs no D1 (and no second query shape). Full record
+-- JSON is stored: the detector parses exactly the shape it parses on the
+-- Admin path, and a corrupt row fails closed.
+CREATE TABLE IF NOT EXISTS corrections_window (
+  event_key   TEXT PRIMARY KEY,
+  match_id    TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  occurred_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_corrections_window_recent
+  ON corrections_window(occurred_at DESC, event_key DESC);
 -- Seasons/current singleton, snapshotted into this per-match DO at match
 -- start (same pattern as `profiles`): the settlement's lazy season reset
 -- reads it inside its transaction via DoSettlementTx.currentLazyResetSeason.
