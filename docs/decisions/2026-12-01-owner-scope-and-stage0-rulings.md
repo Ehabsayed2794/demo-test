@@ -64,4 +64,8 @@ never Ranked; at most four speakers; **hard $0** with pure WebRTC on Android, fr
 and signaling over the existing Firebase stack; **no recording, transcription or server-side
 audio storage**; no paid voice vendor. O-12 is therefore closed on vendor/billing/scope; the
 remaining technical task is the pinned WebRTC artifact source (R21 of the current plan), not a
-new provider decision.
+new provider decision. **Implementation record, 2026-12-02:** `docs/adr/0004-v1-voice-stack.md`
+pins `io.github.webrtc-sdk:android:150.7871.09`, places signaling in Firebase Realtime Database
+with its own rules, forbids voice writes in Firestore, and records the Spark 100-connection
+ceiling as an accepted V1 limit. Enabling Realtime Database and verifying the Firebase plan
+(Spark vs the older Cloud Functions/Blaze note) remain owner checks.
