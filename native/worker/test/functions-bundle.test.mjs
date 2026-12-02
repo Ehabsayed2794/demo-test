@@ -82,6 +82,7 @@ const STUBS = {
   "firebase-functions/v2/https": { HttpsError, onCall },
   "firebase-functions/v2/scheduler": { onSchedule },
   "firebase-admin/firestore": { getFirestore: makeDb, FieldValue },
+  "firebase-admin/auth": { getAuth: () => ({ deleteUser: async () => {} }) },
   "firebase-admin/app": { initializeApp: () => ({}) },
   "firebase-admin": { initializeApp: () => ({}) },
 };

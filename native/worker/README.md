@@ -41,8 +41,8 @@ system of record and the authority path never reads D1.
   for the local run; the production entry (`src/index.js`) is unchanged and still
   rejects every request.
 - **Structured logging is local only.** `src/logging.js` emits one JSON object per
-  callable (event/name/status/ms) and never logs the bearer token; no log
-  pipeline is deployed.
+  callable (event/name/status/ms) or D6 service route (event/kind/status/ms) and
+  never logs the bearer token; no log pipeline is deployed.
 - **No staging deployment.** No `account_id`, no routes, no `wrangler deploy`. A staging
   deployment needs explicit owner approval and a separate safety review.
 - **No Firebase `index.js` UMD/ESM fix.** It remains a pre-deploy blocker on the Firebase
@@ -55,6 +55,9 @@ system of record and the authority path never reads D1.
 |---|---|---|
 | `GET` | `/health` | `200 { ok, service, runtime, callables }` |
 | `POST` | `/call/<name>` | `200 { result }` or `{ error: { status, message, details? } }` |
+| `POST` | `/rpc/seedProfiles` | service-only D6 seed → MatchDO |
+| `POST` | `/call/exportEvents` | service-only D6 page of unapplied `profileUpdate` rows |
+| `POST` | `/call/ackEvents` | service-only D6 ack; stamps `applied_at` |
 | anything else | any | `404` / `405` callable envelope |
 
 The callable request is `POST` with `Authorization: Bearer <token>` and a JSON body
@@ -63,9 +66,22 @@ The callable request is `POST` with `Authorization: Bearer <token>` and a JSON b
 status on failure. This is the Firebase callable protocol; the Android client does not need a
 protocol rewrite when the runtime moves.
 
-`MatchDO` is **not** publicly routable. It accepts only `POST /rpc/settle` and
-`POST /rpc/timeout` from the Worker's `stub.fetch`, re-validates `uid` / `data` / `matchId`,
-and rejects a payload whose `matchId` is not its own `idFromName` key.
+The three D6 routes are **not callables** (they are absent from `manifest.js`). They use
+`Authorization: Bearer <service token>` and the payload itself (no `{ data }` wrapper):
+`{ matchId, players }`, `{}` and `{ eventKeys }` respectively. They accept a service
+principal only — a Firebase id token is refused. The token is read from
+`env.SEED_SERVICE_TOKEN` and compared in constant time; if the secret is absent every service
+request is denied. Provisioning, rotation and any deploy remain owner gates; no secret is in
+the repo.
+
+`MatchDO` is **not** publicly routable. It accepts only `POST /rpc/settle`,
+`POST /rpc/timeout`, `POST /rpc/reclaim` and `POST /rpc/seedProfiles` from the Worker's
+`stub.fetch`, re-validates `uid` / `data` / `matchId`, and rejects a payload whose `matchId`
+is not its own `idFromName` key. The seed route carries no user uid: the Worker has already
+verified the service principal. The route table is `src/do-rpc.js` (one source of truth for
+the DO and the Worker's DO handler map). `reclaimInactiveSeat` is wired at both DO
+touchpoints but deliberately not exposed as a public callable yet — changing that is a
+separate contract change.
 
 ## Building the engine bundle
 
@@ -92,7 +108,7 @@ rejected promise, which becomes a `501 UNIMPLEMENTED` — fail closed, never a f
 Run the tests from this directory with the approved Node 22 binary:
 
 ```powershell
-& "C:/Users/ehab.sayed/.gradle/nodejs/node-v22.14.0-win-x64/node.exe" --test test/d1-drain.test.mjs test/dispatch.test.mjs test/engine-wiring.test.mjs test/engine.test.mjs test/functions-bundle.test.mjs test/logging.test.mjs test/manifest.test.mjs test/router.test.mjs test/rp-apply.test.mjs test/verifier.test.mjs
+& "C:/Users/ehab.sayed/.gradle/nodejs/node-v22.14.0-win-x64/node.exe" --test test/d1-drain.test.mjs test/dispatch.test.mjs test/engine-wiring.test.mjs test/engine.test.mjs test/export-leg.test.mjs test/functions-bundle.test.mjs test/logging.test.mjs test/manifest.test.mjs test/router.test.mjs test/rp-apply.test.mjs test/seed-profiles.test.mjs test/verifier.test.mjs
 ```
 
 `test/export-leg-lost-award.diagnostic.mjs` is deliberately excluded: it is a failing
@@ -100,8 +116,14 @@ model/diagnostic, not part of the green suite. Run it explicitly only when study
 lost-update issue:
 `& "C:/Users/ehab.sayed/.gradle/nodejs/node-v22.14.0-win-x64/node.exe" --test test/export-leg-lost-award.diagnostic.mjs`.
 
+The E9 platform-eviction harness is manual-gated and must not run in CI:
+`node scripts/e9-platform-eviction.mjs --plan` prints the approval steps with no network or
+credential access. `--execute` additionally requires `--approve=E9-PLATFORM-EVICTION`,
+`E9_BASE_URL`, `SEED_SERVICE_TOKEN`, `--match` and `--profiles`; see the script header for the
+full owner-approved procedure.
+
 No dependencies, no network. The tests use only Node built-ins (`node:test`, `node:assert`,
-`node:fs`, `node:path`, `node:url`) and Node 22's global `Request`/`Response`.
+`node:fs`, `node:path`, `node:sqlite`, `node:url`) and Node 22's global `Request`/`Response`.
 `test/engine.test.mjs` skips (and reports the skip) when the bundle has not been built —
 it never fabricates a pass.
 

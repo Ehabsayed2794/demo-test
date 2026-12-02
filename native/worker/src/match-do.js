@@ -14,7 +14,12 @@
 
 import { DurableObject } from "cloudflare:workers";
 import coreBundle from "../../authority-core/build/compileSync/js/main/productionExecutable/kotlin/authority-core.js";
-import { isValidMatchId, jsonResponse } from "./callable.js";
+import { httpStatusFor, jsonResponse } from "./callable.js";
+import {
+  callDoRpc,
+  routeForPath,
+  validateDoRpcBody,
+} from "./do-rpc.js";
 import { drainOnce, outboxBackoff, DRAIN_BATCH_LIMIT } from "./d1-drain.js";
 import {
   logDrainFailed,
@@ -45,21 +50,17 @@ export class MatchDO extends DurableObject {
   async fetch(request) {
     try {
       const url = new URL(request.url);
-      const path = url.pathname;
-
+      const route = routeForPath(url.pathname);
+      if (!route) {
+        return jsonResponse(
+          { error: { status: "NOT_FOUND", message: `No route for ${url.pathname}.` } },
+          404,
+        );
+      }
       if (request.method !== "POST") {
         return jsonResponse(
           { error: { status: "INVALID_ARGUMENT", message: "RPC must use POST." } },
           405,
-        );
-      }
-      const isSettle = path === "/rpc/settle";
-      const isTimeout = path === "/rpc/timeout";
-      const isReclaim = path === "/rpc/reclaim";
-      if (!isSettle && !isTimeout && !isReclaim) {
-        return jsonResponse(
-          { error: { status: "NOT_FOUND", message: `No route for ${path}.` } },
-          404,
         );
       }
 
@@ -72,71 +73,40 @@ export class MatchDO extends DurableObject {
           400,
         );
       }
-      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+
+      // The outer Worker has already authenticated the user (decision
+      // routes) or the service principal (substrate routes); the DO still
+      // re-validates every shape — a trusted caller can be buggy, not
+      // malicious. A service route carries no uid and never learns one.
+      const checked = validateDoRpcBody({
+        route,
+        body,
+        matchId: this.matchId,
+      });
+      if (checked.error) {
         return jsonResponse(
-          { error: { status: "INVALID_ARGUMENT", message: "Request body must be a JSON object." } },
-          400,
+          { error: checked.error },
+          httpStatusFor(checked.error.status),
         );
       }
 
-      // The outer Worker has already authenticated; we still verify the
-      // shape — a trusted caller can be buggy, not malicious.
-      const uid = body.uid;
-      if (typeof uid !== "string" || uid.trim().length === 0 || uid.length > 128) {
-        return jsonResponse(
-          { error: { status: "UNAUTHENTICATED", message: "The match object requires a trusted, well-formed uid." } },
-          401,
-        );
-      }
+      const result = await callDoRpc({
+        api: coreBundle?.WorkerApi,
+        route,
+        uid: checked.uid,
+        data: checked.data,
+        sql: this.sql,
+      });
 
-      const data = body.data;
-      if (data === null || typeof data !== "object" || Array.isArray(data)) {
-        return jsonResponse(
-          { error: { status: "INVALID_ARGUMENT", message: "data must be a JSON object." } },
-          400,
-        );
+      // Only the decision routes stage outbox rows. The seed route writes
+      // `profiles` only; arming a drain there would be a pointless write.
+      if (route.requiresUid) {
+        // The ledger is staged inside the DO during the RPC (post-commit,
+        // best-effort). Arm the drain alarm BEFORE responding so a wake-up
+        // is always pending when the response leaves — the client is never
+        // waiting on it.
+        await this.armOutboxAlarm();
       }
-
-      const name = isSettle
-        ? "settleMatch"
-        : isReclaim
-          ? "reclaimInactiveSeat"
-          : "resolveDecisionTimeout";
-      if (!isValidMatchId(data.matchId)) {
-        return jsonResponse(
-          { error: { status: "INVALID_ARGUMENT", message: `${name}: matchId is required.` } },
-          400,
-        );
-      }
-      if (this.matchId === null) {
-        return jsonResponse(
-          { error: { status: "INTERNAL", message: "The match object has no name." } },
-          500,
-        );
-      }
-      if (this.matchId !== data.matchId) {
-        return jsonResponse(
-          {
-            error: {
-              status: "INVALID_ARGUMENT",
-              message: `${name}: matchId does not belong to this match object.`,
-            },
-          },
-          400,
-        );
-      }
-
-      const result = isSettle
-        ? await coreBundle.WorkerApi.settleMatch(uid, data, this.sql)
-        : isReclaim
-          ? await coreBundle.WorkerApi.reclaimInactiveSeat(uid, data, this.sql)
-          : await coreBundle.WorkerApi.resolveDecisionTimeout(uid, data, this.sql);
-
-      // The ledger is staged inside the DO during the RPC (post-commit,
-      // best-effort). Arm the drain alarm BEFORE responding so a wake-up is
-      // always pending when the response leaves — the client is never waiting
-      // on it.
-      await this.armOutboxAlarm();
 
       // The raw core result — the outer Worker maps it onto the callable
       // envelope (one place, see unwrapCoreResult).

@@ -26,7 +26,9 @@
 // the callable fails closed with UNIMPLEMENTED there).
 
 import { authorityCode, callableError, isValidMatchId } from "./callable.js";
+import { DO_ROUTES } from "./do-rpc.js";
 import { loadEngine } from "./engine.js";
+import { CALLABLES } from "./manifest.js";
 
 const NOT_WIRED =
   "The Cloudflare runtime is not wired to the Kotlin/JS authority core. " +
@@ -116,13 +118,12 @@ export const HANDLERS = createHandlers();
  * this Worker, and it re-validates uid / data / matchId on every call.
  */
 export function createDoHandlers({ namespace }) {
-  const handlerFor = (name) => async ({ data, auth }) => {
+  const handlerFor = (name, path) => async ({ data, auth }) => {
     const uid = verifiedUid(auth);
     const matchId = data?.matchId;
     if (!isValidMatchId(matchId)) {
       throw callableError("INVALID_ARGUMENT", `${name}: matchId is required.`);
     }
-    const path = name === "settleMatch" ? "/rpc/settle" : "/rpc/timeout";
     const stub = namespace.get(namespace.idFromName("match:" + matchId));
 
     let response;
@@ -151,17 +152,38 @@ export function createDoHandlers({ namespace }) {
     return unwrapCoreResult(result);
   };
 
-  return Object.freeze({
-    settleMatch: handlerFor("settleMatch"),
-    resolveDecisionTimeout: handlerFor("resolveDecisionTimeout"),
-  });
+  const handlers = {};
+  for (const [name, route] of Object.entries(DO_ROUTES)) {
+    // Only the user-facing decision seams live on this map. The service
+    // seams (seedProfiles today) are reached through the service dispatcher,
+    // never through /call/<name>.
+    if (route.requiresUid) {
+      handlers[name] = handlerFor(name, route.path);
+    }
+  }
+  return Object.freeze(handlers);
 }
 
-/** env.MATCH_DO present → DO RPC; otherwise the bundle path (unwired). */
+/**
+ * env.MATCH_DO present → DO RPC; otherwise the bundle path (unwired).
+ *
+ * The DO map may carry callables that the Worker deliberately does not
+ * expose yet (reclaimInactiveSeat — WorkerApi.kt calls that a separate
+ * contract change). Filtering by CALLABLES keeps the public surface exactly
+ * the pinned three: a handler that is not in the manifest is never
+ * dispatched, even though both DO touchpoints are wired.
+ */
 export function resolveHandlers({ env, fallback }) {
   const namespace = env?.MATCH_DO;
   if (!namespace) {
     return fallback;
   }
-  return { ...fallback, ...createDoHandlers({ namespace }) };
+  const doHandlers = createDoHandlers({ namespace });
+  const merged = { ...fallback };
+  for (const name of CALLABLES) {
+    if (typeof doHandlers[name] === "function") {
+      merged[name] = doHandlers[name];
+    }
+  }
+  return merged;
 }

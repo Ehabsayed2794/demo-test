@@ -7,6 +7,13 @@
 // Routes:
 //   GET  /health          -> liveness + the callable manifest
 //   POST /call/<name>     -> Firebase-callable envelope
+//   POST /rpc/seedProfiles   -> service-only D6 seed (MatchDO)
+//   POST /call/exportEvents  -> service-only D6 export (D1 ranked_events)
+//   POST /call/ackEvents     -> service-only D6 ack (stamps applied_at)
+//
+// The three service routes are checked BEFORE the generic /call/ dispatcher
+// and are deliberately absent from CALLABLES: they are not Firebase callables
+// and a user id token can never authorize them (service-auth.js).
 //
 // The two storage-backed callables go to the Durable Object when
 // env.MATCH_DO is bound; otherwise they fall back to the (unwired) bundle,
@@ -23,6 +30,11 @@ import {
   ok,
 } from "./callable.js";
 import { createFirebaseVerifier } from "./verifier.js";
+import { serviceVerifierForEnv } from "./service-auth.js";
+import {
+  createServiceHandlers,
+  serviceRouteName,
+} from "./service-routes.js";
 import { logEvent } from "./logging.js";
 
 const SERVICE = "estemshan-ranked";
@@ -132,6 +144,76 @@ async function dispatch(request, name, verifyToken, handlers) {
 }
 
 /**
+ * Service-route dispatch. Deliberately separate from the callable dispatcher:
+ * no `{ data }` envelope, no user principal, no CALLABLES lookup.
+ *
+ * Auth runs before the body is read and before any DO/D1 hop. A verifier
+ * that throws (identity provider unreachable) answers 503, never 401; a
+ * missing or wrong token answers 401. An unbound route answers 501 only to
+ * an authenticated service caller.
+ */
+async function dispatchService(request, handler, verifyService) {
+  if (request.method !== "POST") {
+    return methodNotAllowed("Service requests must use POST.");
+  }
+
+  let verified;
+  try {
+    const token = bearerToken(request);
+    verified = token ? await verifyService(token) : null;
+  } catch {
+    return fail(
+      "UNAVAILABLE",
+      "The service verifier is unavailable. Try again later.",
+    );
+  }
+  if (!verified) {
+    return fail(
+      "UNAUTHENTICATED",
+      "The request does not carry a verified service identity.",
+    );
+  }
+
+  if (typeof handler !== "function") {
+    return fail(
+      "UNIMPLEMENTED",
+      "This service route is not wired in this deployment.",
+    );
+  }
+
+  let body;
+  try {
+    const text = await request.text();
+    // The export route takes no parameters; an empty body is `{}`, not an
+    // error. Every other route validates its own fields.
+    body = text.trim().length === 0 ? {} : JSON.parse(text);
+  } catch {
+    return fail("INVALID_ARGUMENT", "Request body is not valid JSON.");
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return fail(
+      "INVALID_ARGUMENT",
+      "Request body must be a JSON object.",
+    );
+  }
+
+  try {
+    return ok(await handler(body));
+  } catch (error) {
+    if (error && typeof error === "object" && typeof error.code === "string") {
+      return fail(
+        error.code,
+        typeof error.message === "string" && error.message.length > 0
+          ? error.message
+          : error.code,
+        error.details,
+      );
+    }
+    return fail("INTERNAL", "The service route failed.");
+  }
+}
+
+/**
  * Builds a Worker with an injectable token verifier and handler table.
  *
  * Production wiring will pass a verifier that checks the caller's Firebase ID
@@ -145,11 +227,20 @@ async function dispatch(request, name, verifyToken, handlers) {
  * or omit it to load the built :authority-core bundle lazily — falling
  * back to 501 UNIMPLEMENTED when the bundle is absent.
  *
+ * `verifyServiceToken`: the service-principal verifier for the D6 substrate
+ * routes (`/rpc/seedProfiles`, `/call/exportEvents`, `/call/ackEvents`). It
+ * returns a truthy principal for a valid service token. Omitted, the
+ * production verifier compares against `env.SEED_SERVICE_TOKEN` in constant
+ * time and DENIES when that secret is absent. It is a separate seam from
+ * `verifyToken` on purpose: a Firebase id token must never authorize a
+ * service route.
+ *
  * The Durable Object route activates per request when `env.MATCH_DO` is
  * bound (wrangler.toml) — no restart or code change needed.
  */
 export function createWorker({
   verifyToken = undefined,
+  verifyServiceToken = undefined,
   handlers,
   engine,
 } = {}) {
@@ -168,6 +259,31 @@ export function createWorker({
             return methodNotAllowed("Use GET /health.");
           }
           return health();
+        }
+
+        // Service-only D6 substrate routes. Checked before /call/ so
+        // /call/exportEvents and /call/ackEvents can never fall through to
+        // the callable dispatcher (they are not callables).
+        const serviceName = serviceRouteName(url.pathname);
+        if (serviceName) {
+          const started = Date.now();
+          const serviceHandlers = createServiceHandlers({ env });
+          const effectiveServiceVerifier =
+            verifyServiceToken ?? serviceVerifierForEnv(env);
+          const response = await dispatchService(
+            request,
+            serviceHandlers[serviceName],
+            effectiveServiceVerifier,
+          );
+          // `kind` (not `name`) is used on purpose: `name` is pinned to the
+          // manifest callables, and these routes must never be mistaken for
+          // one. No body, token, uid or event is ever passed to the logger.
+          logEvent("service_call", {
+            kind: serviceName,
+            status: response.status,
+            ms: Date.now() - started,
+          });
+          return response;
         }
 
         if (url.pathname.startsWith("/call/")) {
