@@ -229,11 +229,11 @@ async function dispatchService(request, handler, verifyService) {
  *
  * `verifyServiceToken`: the service-principal verifier for the D6 substrate
  * routes (`/rpc/seedProfiles`, `/call/exportEvents`, `/call/ackEvents`). It
- * returns a truthy principal for a valid service token. Omitted, the
- * production verifier compares against `env.SEED_SERVICE_TOKEN` in constant
- * time and DENIES when that secret is absent. It is a separate seam from
- * `verifyToken` on purpose: a Firebase id token must never authorize a
- * service route.
+ * returns `{ uid }` for an accepted service-account token, or null. Omitted,
+ * production wraps the SAME Firebase-ID-token verifier used by the callables
+ * with the `SERVICE_IDENTITY_SUBJECTS` allow-list and DENIES when either the
+ * verifier or the allow-list is absent. A user id token still cannot authorize
+ * a service route: it is not in the allow-list.
  *
  * The Durable Object route activates per request when `env.MATCH_DO` is
  * bound (wrangler.toml) — no restart or code change needed.
@@ -269,7 +269,7 @@ export function createWorker({
           const started = Date.now();
           const serviceHandlers = createServiceHandlers({ env });
           const effectiveServiceVerifier =
-            verifyServiceToken ?? serviceVerifierForEnv(env);
+            verifyServiceToken ?? serviceVerifierForEnv(env, verifyToken);
           const response = await dispatchService(
             request,
             serviceHandlers[serviceName],

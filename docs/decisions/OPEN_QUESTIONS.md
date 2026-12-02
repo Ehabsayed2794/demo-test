@@ -11,17 +11,26 @@ Egyptian Arabic; priority P1 blocks Stage 1 design, P2 blocks a later phase.
 
 | ID | Pri | السؤال | ليه مهم | الاختيارات / توصية | المصدر |
 |---|---|---|---|---|---|
-| O-12 | P2 | What voice provider, protocol, transport, moderation and permission model does V1 use, and what does it cost? | Voice is **in V1 scope** for Rooms and the Waiting Room (O-08), but no provider means no estimate and no implementation. | Needs the owner. **No recommendation recorded.** | Q42; 2026-10-23 record §4 |
-| O-13 | P2 | Which ads provider and consent-management choice does V1 use, and where may ads appear? | Ads are in V1 scope (O-09); no provider, consent flow or placement policy exists, and none may be invented. | Needs the owner. **No recommendation recorded.** | Q43; 2026-10-23 record §4 |
+| O-12 | P2 | What voice provider, protocol, transport, moderation and permission model does V1 use, and what does it cost? | Voice is **in V1 scope** for Rooms and the Waiting Room (O-08), but no provider means no estimate and no implementation. | Needs the owner. **No recommendation recorded.** **Pointer 2026-12-01:** owner ruled to choose and approve a provider before V1 voice work; the actual vendor/protocol/cost is still open. | Q42; 2026-10-23 record §4; 2026-12-01 ruling 7 |
+| O-13 | P2 | Which ads provider and consent-management choice does V1 use, and where may ads appear? | Ads are in V1 scope (O-09); no provider, consent flow or placement policy exists, and none may be invented. | Needs the owner. **No recommendation recorded.** **Pointer 2026-10-28 / 2026-12-01:** CLOSED — V1 ships without ads; no provider, consent flow or placement needed. | Q43; 2026-10-23 record §4; 2026-10-28 no-ads ruling; 2026-12-01 pointer |
 | O-15 | P2 | O-07 says the Ranked pool is shared and players more than one tier apart are never paired. Does that require **symmetric** one-tier pairing both ways, or does RD9's no-opt-up rule stay (Gold may never be paired into Platinum)? | `isPoolEligible` is directional today: same tier or exactly one tier **below**, never one above (`MatchmakingPool.kt:82-91`). A symmetric reading changes matchmaking; an asymmetric reading leaves the code as-is. | **(a) — CLOSED 2026-10-28 (owner ruling): symmetric absolute band, exactly one tier up or down, never two.** `isPoolEligible` keeps its per-searcher direction; the resolver composes both. See `docs/decisions/2026-10-28-matchmaking-owner-rulings.md`. | O-07; `MatchmakingPool.kt:65-91`; C-5; S56 |
-| O-16 | P2 | Is Stage 0 the next work item, or does IAP stay planned-but-blocked until a runtime is approved? | Play Billing verification needs a backend; Firebase Spark cannot host it and Cloudflare Workers is not approved (O-06). No purchase code can ship either way. | (a) run Stage 0 next; (b) keep IAP blocked. **Recommendation (not approved): (b).** **Superseded by events (2026-10-30): Stage 0 ran and O-06 is decided for Cloudflare — S8 is no longer blocked on the runtime, only on the purchase design.** | O-06; plan V2 §5.9; N-5 |
+| O-16 | P2 | Is Stage 0 the next work item, or does IAP stay planned-but-blocked until a runtime is approved? | Play Billing verification needs a backend; Firebase Spark cannot host it and Cloudflare Workers is not approved (O-06). No purchase code can ship either way. | (a) run Stage 0 next; (b) keep IAP blocked. **Recommendation (not approved): (b).** **Superseded by events (2026-10-30): Stage 0 ran and O-06 is decided for Cloudflare — S8 is no longer blocked on the runtime, only on the purchase design.** **Pointer 2026-12-01:** the cosmetic Shop moved to V2, so its IAP design is no longer a V1 block. | O-06; plan V2 §5.9; N-5; 2026-12-01 ruling 9 |
 | O-17 | P2 | In what order should the implementation sprints run? | The order changes delivery sequence and review load, not the rules. | Proposed: S1 → S2/S4 → S3 → S5/S6 → S7 → S8. **Recommendation (not approved): as proposed**, because S2 depends on S1's round progression. | plan V2 §5.10 |
-| O-18 | P2 | Does the owner supply Arabic prose for the new rule text, or do the rule documents stay English with Arabic only in the app? | The R-07 localization gate applies to user-facing text; the rule documents are English today. | (a) English rule documents, Arabic app labels only; (b) owner supplies Arabic rule prose. **Recommendation (not approved): (a).** | 2026-10-23 record §5; R-07 |
+| O-18 | P2 | Does the owner supply Arabic prose for the new rule text, or do the rule documents stay English with Arabic only in the app? | The R-07 localization gate applies to user-facing text; the rule documents are English today. | (a) English rule documents, Arabic app labels only; (b) owner supplies Arabic rule prose. **Recommendation (not approved): (a).** **DECIDED 2026-12-01: option (a) — rule documents stay English; Arabic remains in the app.** | 2026-10-23 record §5; R-07; 2026-12-01 ruling 8 |
 
 > **Five rows are open** — O-15 was **CLOSED 2026-10-28** (symmetric one-tier band; see
 > `docs/decisions/2026-10-28-matchmaking-owner-rulings.md`). Every remaining recommendation is
 > explicitly **not approved**. The Arabic wording of any
 > future rule text remains the owner's to supply (the plan's R-07 localization gate still holds).
+>
+> **Pointer, 2026-12-01 (owner rulings; the text above is history).** See
+> `docs/decisions/2026-12-01-owner-scope-and-stage0-rulings.md`. In this register:
+> **O-12** — choose and approve a voice provider before V1 voice work starts (vendor still open);
+> **O-13** — closed by the 2026-10-28 "V1 ships without ads" ruling;
+> **O-16** — the cosmetic Shop moved to V2, so its IAP design is no longer a V1 block;
+> **O-18** — DECIDED: rule documents stay English, Arabic stays in the app.
+> **Q6** — superseded for V1 scope: account deletion is now in V1. The rows below are
+> left verbatim under these dated pointers.
 >
 > **Pointer, 2026-10-28 (owner ruling): Q26 clause (3) is SUPERSEDED.** The server may form a
 > private table for Auto Match (both players press Ready), and the player must be offered
@@ -148,7 +157,7 @@ Egyptian Arabic; priority P1 blocks Stage 1 design, P2 blocks a later phase.
 | Q16 | No ROOM without a full table of four |
 | Q17 | Counts and percentages over Games Played, aggregated across ROOM/RANKED/UNRANKED |
 | Q18 | Keep final result, RP ledger and idempotency keys; delete action history |
-| Q6 | Account deletion deferred; store-policy risk accepted (not verified) |
+| Q6 | Account deletion deferred; store-policy risk accepted (not verified) — **superseded for V1 scope 2026-12-01: account deletion moves into V1** (in-app path + web resource; see `docs/decisions/2026-12-01-owner-scope-and-stage0-rulings.md` ruling 6). Original row retained verbatim. |
 | Q20 | Outage: timers freeze and resume, no timeout charged |
 | Q21 | Ranked needs a registered account only (App Check: Q21b) |
 | Q22 | Seasons and reset in V1: lazy, no inactive-player records, 90 days |

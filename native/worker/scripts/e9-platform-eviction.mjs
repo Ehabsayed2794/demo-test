@@ -11,7 +11,7 @@
 //   - `--plan` is the default when no mode is given. It performs NO network
 //     call and reads NO credential.
 //   - `--execute` additionally requires the exact approval flag
-//     `--approve=E9-PLATFORM-EVICTION`, `E9_BASE_URL`, `SEED_SERVICE_TOKEN`
+//     `--approve=E9-PLATFORM-EVICTION`, `E9_BASE_URL`, `SERVICE_ID_TOKEN`
 //     (read from the operator's environment only) and `--match`/`--profiles`.
 //   - No credential, uid, profile field, payload or event key is ever
 //     printed. Output is limited to counts, booleans, matchId and status.
@@ -26,8 +26,10 @@
 //      including a real DO eviction. No billing may be enabled.
 //   2. Confirm the deployment under E9_BASE_URL is the throwaway one, not
 //      production. Confirm HTTPS (or localhost) and the Worker's /health.
-//   3. Export SEED_SERVICE_TOKEN in the operator shell only. Never commit it,
-//      never paste it into a chat, never pass it on the command line.
+//   3. Export SERVICE_ID_TOKEN in the operator shell only — a Firebase ID token
+//      minted for a service account whose subject is in the Worker's
+//      SERVICE_IDENTITY_SUBJECTS allow-list. Never commit it, never paste it
+//      into a chat, never pass it on the command line.
 //   4. Prepare a profiles JSON file OUTSIDE the repo with the shape
 //      { "matchId": "...", "players": [{ "uid": "...", "data": { ... } }] }.
 //      Only human seats; bots are omitted. The match must ALREADY exist on
@@ -96,7 +98,7 @@ function usage() {
       "  node scripts/e9-platform-eviction.mjs --execute --approve=E9-PLATFORM-EVICTION \\",
       "    --phase=before|after --match=<matchId> --profiles=<profiles.json> [--ack]",
       "",
-      "Execute requires E9_BASE_URL and SEED_SERVICE_TOKEN in the environment.",
+      "Execute requires E9_BASE_URL and SERVICE_ID_TOKEN in the environment.",
       "No credential is read in --plan mode.",
     ].join("\n"),
   );
@@ -108,7 +110,7 @@ function plan() {
   console.log("Preconditions / manual approvals:");
   console.log("  1. Owner written approval: retained throwaway account + a real DO eviction.");
   console.log("  2. No billing, no deploy, no wrangler; E9_BASE_URL is the throwaway Worker.");
-  console.log("  3. SEED_SERVICE_TOKEN exported in the operator shell only (never committed).");
+  console.log("  3. SERVICE_ID_TOKEN exported in the operator shell only (never committed).");
   console.log("  4. Profiles file outside the repo; human seats only.");
   console.log("  5. The match already exists on the DO; seeding does not create match_state.");
   console.log("");
@@ -137,9 +139,9 @@ function requireExecuteInputs() {
   if (!base) {
     fail("--execute requires E9_BASE_URL");
   }
-  const token = process.env.SEED_SERVICE_TOKEN;
+  const token = process.env.SERVICE_ID_TOKEN;
   if (!token) {
-    fail("--execute requires SEED_SERVICE_TOKEN in the environment");
+    fail("--execute requires SERVICE_ID_TOKEN in the environment");
   }
   const match = value("--match");
   if (!match) {

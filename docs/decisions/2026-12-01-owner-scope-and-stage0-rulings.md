@@ -45,3 +45,12 @@
 3. In V2: the cosmetic Shop, its economy/payment decisions, 3D characters, and profile editing.
 4. Register rows O-12, O-18 and Q6 in `docs/decisions/OPEN_QUESTIONS.md` when the register is
    next updated; this record is the authority for those answers.
+
+## Follow-up ruling, 2026-12-02 — service identity for the D6 substrate
+
+The owner chose **option 2** of `docs/implementation/Stage0_O06_Profile_Snapshot_Design.md`
+§"The auth question": the seed/export/ack routes accept a Firebase ID token minted for a
+dedicated service account, verified through the Worker's existing RS256/JWKS verifier, with a
+subject allow-list. **No static shared secret** is used for these routes. Implementation and
+hermetic tests are in `native/worker`; the actual service-account identity and allow-list are
+still an owner provisioning step, and no credential is stored in this repository.
