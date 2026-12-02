@@ -3,7 +3,8 @@
 - **Status:** **ACCEPTED** on scope, vendor and billing by the owner (2026-12-02; O-12 closed in
   `docs/decisions/OPEN_QUESTIONS.md` and `docs/decisions/2026-12-01-owner-scope-and-stage0-rulings.md`,
   voice follow-up). The WebRTC artifact below is the **selected implementation choice** for R21;
-  it still needs the one-off audit and an owner check of the Firebase plan before code ships.
+  the Firebase plan was verified **Spark** by the owner on 2026-12-02, and the AAR still needs the
+  one-off audit before voice code merges.
 - **Date:** 2026-12-02
 - **Decides:** which WebRTC Android artifact V1 voice uses, where its signaling lives, and what
   voice is forbidden to write. It does **not** re-open provider, scope or billing: those were
@@ -70,13 +71,14 @@ The 2026-12-02 research (primary sources only) found that:
 
 ### Owner actions before implementation
 
-- **A1 — enable Realtime Database** in the `made---estimation-card-game` Firebase project and
-  install rules that restrict each signaling write to the caller's Auth UID. Firestore rules are
-  untouched. No console change has been made by this ADR.
-- **A2 — verify the plan.** There is an older owner note that Cloud Functions require Blaze
-  (D5, `docs/decisions/2026-10-21-server-authority-and-owner-rulings.md`). If the project is
-  already on Blaze, the "Spark ceiling" above is a different story and must be re-read before
-  launch. No billing change is made here.
+- **A1 — enable Realtime Database — DONE by the owner, 2026-12-02.** Database created in
+  `europe-west1` (Belgium) on Spark; the ADR's UID-scoped rules were published. Anonymous
+  `GET /voice.json` returned **HTTP 401 `Permission denied`**. Firestore rules were not touched.
+  Setup record: `docs/implementation/Voice_RTDB_Console_Setup.md`.
+- **A2 — verify the plan — DONE, 2026-12-02.** The console shows **Spark / No-cost ($0/month)**.
+  The older Cloud Functions/Blaze note (D5,
+  `docs/decisions/2026-10-21-server-authority-and-owner-rulings.md`) remains a deployment item for
+  S42, not a voice blocker. No billing change was made.
 
 ### Engineering consequences
 
