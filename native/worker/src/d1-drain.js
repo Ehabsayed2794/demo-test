@@ -12,6 +12,10 @@
 //     inserts commit all-or-nothing; a failure leaves BOTH untouched and the
 //     outbox rows intact.
 //   - Outbox rows are deleted ONLY after a confirmed-good batch.
+//   - This module NEVER sets `applied_at` and NEVER touches a balance or a
+//     delta. The drain stages audit rows; `/call/ackEvents` (export-leg.js)
+//     is the only writer of `applied_at`, and rp-apply.js is the only writer
+//     of balances. A drain that applied either would double-count.
 //
 // The statement list is the shared contract; prod maps it onto the real
 // D1 binding (env.DB.prepare/bind/batch), the tests map it onto node:sqlite

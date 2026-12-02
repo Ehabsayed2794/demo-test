@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createWorker } from "../src/app.js";
+import { createDoHandlers } from "../src/handlers.js";
 
 const AUTH = Object.freeze({ uid: "router-uid" });
 async function verifyToken(token) {
@@ -96,6 +97,29 @@ test("resolveDecisionTimeout routes to /rpc/timeout", async () => {
 
   assert.equal(response.status, 200);
   assert.equal(calls[2].url, "https://match-do/rpc/timeout");
+});
+
+test("reclaimInactiveSeat is wired on the DO map but stays out of the public callable surface", async () => {
+  const { namespace, calls } = fakeNamespace(async () => jsonRes({ ok: true }));
+  const doHandlers = createDoHandlers({ namespace });
+  assert.equal(typeof doHandlers.reclaimInactiveSeat, "function");
+
+  // Both DO touchpoints are wired, but the manifest still pins three
+  // callables — promoting reclaim is a separate contract change.
+  assert.deepEqual(Object.keys(doHandlers).sort(), [
+    "reclaimInactiveSeat",
+    "resolveDecisionTimeout",
+    "settleMatch",
+  ]);
+
+  const w = createWorker({ verifyToken });
+  const response = await w.fetch(
+    call("reclaimInactiveSeat", { matchId: "m1" }),
+    { MATCH_DO: namespace },
+  );
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.status, "NOT_FOUND");
+  assert.equal(calls.length, 0, "the DO must not be called for an unexposed callable");
 });
 
 test("an invalid matchId is rejected with 400 before the DO is called", async () => {

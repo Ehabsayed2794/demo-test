@@ -23,4 +23,6 @@ object Routes {
   const val CREATE_GAME = "create_game"
   const val PROFILE = "profile"
   const val SETTINGS = "settings"
+  /** V1 account deletion (owner ruling 2026-12-01 §6) — the confirmation screen. */
+  const val DELETE_ACCOUNT = "delete_account"
 }

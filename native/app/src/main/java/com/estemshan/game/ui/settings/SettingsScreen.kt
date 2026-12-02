@@ -28,14 +28,17 @@ import com.estemshan.game.R
 import com.estemshan.game.ui.theme.EstemshanTheme
 
 /**
- * Minimal settings (spec 01): account, sound, logout. Stateless except
- * for the injected VM — every row shows real state.
+ * Minimal settings (spec 01): account, sound, logout, delete account.
+ * Stateless except for the injected VM — every row shows real state. The
+ * delete entry only NAVIGATES to the deletion route; the teardown itself is
+ * one server-side callable behind the DeleteAccountPort seam.
  */
 @Composable
 fun SettingsRoute(
   uid: String,
   versionName: String = BuildConfig.VERSION_NAME,
   onSignOut: () -> Unit,
+  onDeleteAccount: () -> Unit,
 ) {
   val context = LocalContext.current
   val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(context))
@@ -46,6 +49,7 @@ fun SettingsRoute(
     versionName = versionName,
     onSoundChange = vm::setSoundEnabled,
     onSignOut = onSignOut,
+    onDeleteAccount = onDeleteAccount,
   )
 }
 
@@ -56,6 +60,7 @@ fun SettingsScreen(
   versionName: String,
   onSoundChange: (Boolean) -> Unit,
   onSignOut: () -> Unit,
+  onDeleteAccount: () -> Unit,
 ) {
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -97,6 +102,16 @@ fun SettingsScreen(
       onClick = onSignOut,
       modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.settings_logout)) }
+
+    Spacer(Modifier.height(8.dp))
+    // V1 account deletion (owner ruling 2026-12-01 §6): the destructive
+    // entry. It only NAVIGATES here — the teardown itself is one server-side
+    // callable behind the DeleteAccountPort seam, and this screen never holds
+    // a Firebase type.
+    Button(
+      onClick = onDeleteAccount,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text(stringResource(R.string.settings_delete_account)) }
   }
 }
 
@@ -113,6 +128,7 @@ private fun SettingsPreview() {
       versionName = "0.1.0",
       onSoundChange = {},
       onSignOut = {},
+      onDeleteAccount = {},
     )
   }
 }

@@ -196,6 +196,13 @@ class RpGoldenPortTest {
     }
   }
 
+  /** Ledger rows only — D6 also stages one profileUpdate per human seat with the claim. */
+  private fun ledgerRows(db: dynamic): List<Map<String, Any?>> =
+    outboxRows(db).filter { it["kind"] == "rankedLedger" }
+
+  private fun profileUpdateRows(db: dynamic): List<Map<String, Any?>> =
+    outboxRows(db).filter { it["kind"] == "profileUpdate" }
+
   private fun settleData(matchId: String = "m1"): Any? = json("matchId" to matchId)
 
   /**
@@ -767,7 +774,7 @@ class RpGoldenPortTest {
     settleOnce(adapter, "u1", settleData())
     settleOnce(adapter, "u2", settleData())
 
-    val rows = outboxRows(db)
+    val rows = ledgerRows(db)
     assertEquals(1, rows.size, "one settlement ⇒ one rankedLedger outbox row; the replay appends nothing")
     val row = rows.single()
     assertEquals("m1", row["event_key"])
@@ -819,7 +826,7 @@ class RpGoldenPortTest {
 
     // The outbox payload carries the claimed-vs-final diff (the R25
     // signature): same match now stages CORRECTED with changedSeats [p2].
-    val rows = outboxRows(db)
+    val rows = ledgerRows(db)
     assertEquals(1, rows.size)
     @Suppress("UNCHECKED_CAST")
     val payload = rows.single()["payload"] as Map<String, Any?>
@@ -855,7 +862,7 @@ class RpGoldenPortTest {
     assertEquals(0, claimCount(db))
     assertEquals(7, versionColumn(db))
 
-    val rows = outboxRows(db)
+    val rows = ledgerRows(db)
     assertEquals(1, rows.size, "one failure ⇒ one FAILED rankedLedger outbox row")
     val row = rows.single()
     assertEquals("m1-fail-HISTORY_INCOMPLETE", row["event_key"])
@@ -929,7 +936,8 @@ class RpGoldenPortTest {
     assertEquals(1, intOf(profileOf(roomDb, "u1")["rankedKingCount"]))
     assertEquals(690, intOf(profileOf(roomDb, "u1")["rp"]), "a ROOM completion never folds RP")
     assertEquals(1, claimCount(roomDb))
-    assertEquals(0, outboxRows(roomDb).size, "a stats-only settle never stages a ledger event")
+    assertEquals(0, ledgerRows(roomDb).size, "a stats-only settle never stages a ledger event")
+    assertEquals(4, profileUpdateRows(roomDb).size, "the five counters still export once per human seat")
 
     // Denied: a non-member dies before any write and stages nothing.
     val deniedDb = freshDb()
@@ -1019,7 +1027,7 @@ class RpGoldenPortTest {
     val outcome = claimOf(db)["outcome"] as Map<String, Any?>
     assertNull(outcome["you"], "the stored claim is caller-neutral")
     assertEquals("u1", claimOf(db)["settledBy"])
-    assertEquals(1, outboxRows(db).size, "the replay stages no second ledger event")
+    assertEquals(1, ledgerRows(db).size, "the replay stages no second ledger event")
   }
 
   /**
@@ -1376,10 +1384,9 @@ class RpGoldenPortTest {
    * anAgreedSettleAppendsButNeverReadsTheWindow (line 397),
    * aWindowReadFailureIsLoggedAndTheSettlementStands (line 414).
    *
-   * On the DO path the window read is `unimplemented` (DoSettlementDb.
-   * readCorrectionWindow) and the detector is silent by design; that
-   * half is covered by the §2 outbox tests. This fake exercises the
-   * Admin-shaped window, i.e. the pure wiring contract.
+   * On the DO path the window read is now wired over the DO-local
+   * `corrections_window` table (R25); DoStorageTest pins that adapter. This
+   * fake exercises the Admin-shaped window, i.e. the pure wiring contract.
    */
   private class FakeLedgerDb : SettlementDb {
     val appends = mutableListOf<Map<String, Any?>>()
@@ -1676,7 +1683,7 @@ class RpGoldenPortTest {
     for ((uid, doc) in before) {
       assertEquals(normalize(doc), normalize(profileOf(db, uid)), "no re-award for '$uid'")
     }
-    assertEquals(1, outboxRows(db).size, "a redelivery stages no second ledger row")
+    assertEquals(1, ledgerRows(db).size, "a redelivery stages no second ledger row")
   }
 
   /** Source: RpApplicationTest.aMissingProfileFailsTheWholeSettlementClosed (line 947). */
@@ -1829,7 +1836,8 @@ class RpGoldenPortTest {
     assertEquals(true, response["settled"])
     assertNull(response["you"], "no RP movement outside Ranked")
     assertEquals(1, claimCount(db))
-    assertEquals(0, outboxRows(db).size, "stats-only never stages a ledger row")
+    assertEquals(0, ledgerRows(db).size, "stats-only never stages a ledger row")
+    assertEquals(4, profileUpdateRows(db).size, "one absolute counter row per human seat")
     val expected = mapOf(
       "u1" to "rankedKingCount", "u2" to "rankedKozCount",
       "u3" to "rankedThirdCount", "u4" to "rankedSecondCount",

@@ -12,6 +12,7 @@ import kotlin.js.json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -446,6 +447,14 @@ class DoStorageTest {
     }
   }
 
+  /** Ledger rows only — a settled match also stages one profileUpdate per human seat. */
+  private fun ledgerRows(db: dynamic): List<Map<String, Any?>> =
+    outboxRows(db).filter { it["kind"] == "rankedLedger" }
+
+  /** D6 rows only — the absolute folded fields staged with the claim. */
+  private fun profileUpdateRows(db: dynamic): List<Map<String, Any?>> =
+    outboxRows(db).filter { it["kind"] == "profileUpdate" }
+
   private fun correctedLedgerRecord(matchId: String = "m1", settledBy: String = "u1"): Map<String, Any?> =
     linkedMapOf(
       "schemaVersion" to 1,
@@ -542,7 +551,7 @@ class DoStorageTest {
     settleOnce(adapter, "u1", settleData())
     settleOnce(adapter, "u2", settleData())
 
-    val rows = outboxRows(db)
+    val rows = ledgerRows(db)
     assertEquals(1, rows.size, "one settlement ⇒ one rankedLedger outbox row; the replay appends nothing")
     assertEquals("m1", rows[0]["event_key"])
     assertEquals("CORRECTED", (rows[0]["payload"] as Map<String, Any?>)["outcomeKind"])
@@ -574,7 +583,7 @@ class DoStorageTest {
     assertEquals(1, claimCount(db), "a restart/redelivery must not write a second claim")
     assertEquals(8, versionColumn(db), "a restart must not touch the document")
     assertEquals(732, profileOf(db, "u1")["rp"], "a restart must not fold progression twice")
-    assertEquals(1, outboxRows(db).size, "a restart must not stage a second ledger event")
+    assertEquals(1, ledgerRows(db).size, "a restart must not stage a second ledger event")
   }
 
   /** Counts identity rows in the given (central) store for assertions of the idempotent resolver. */
@@ -946,5 +955,274 @@ class DoStorageTest {
     assertEquals("failed-precondition", error.code)
     assertEquals(before, toJson(rawMatch(db)), "a corrupt hand must leave the document untouched")
     assertNull(adapter.transact { tx -> tx.readTimeoutCount("m1", "u1") })
+  }
+
+  // ── R25: the DO-local corrections window ───────────────────────────────
+
+  private suspend fun captureConsole(block: suspend () -> Unit): List<String> {
+    val globals: dynamic = js("globalThis")
+    val original: dynamic = globals.console.log
+    globals.__CAPTURED_LOG_LINES = js("[]")
+    globals.console.log = js(
+      "function(line) { globalThis.__CAPTURED_LOG_LINES.push(String(line)); }",
+    )
+    try {
+      block()
+    } finally {
+      globals.console.log = original
+    }
+    @Suppress("UNCHECKED_CAST")
+    return (globals.__CAPTURED_LOG_LINES as Array<String>).toList()
+  }
+
+  private fun insertCorrection(db: dynamic, key: String, payload: String, occurredAt: Long) {
+    val stmt: dynamic = js("db.prepare('INSERT INTO corrections_window(event_key, match_id, payload, occurred_at) VALUES (?,?,?,?)')")
+    stmt.run(key, key, payload, occurredAt.toDouble())
+  }
+
+  @Test
+  fun noCorrectionReadsAsAnEmptyWindow() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+    assertEquals(emptyList<Map<String, Any?>>(), adapter.readCorrectionWindow())
+
+    // An APPLIED settlement stages its ledger row but no correction mirror.
+    seedMatch(
+      db, "m1",
+      matchFields(finalScores = mapOf("p1" to 25, "p2" to -11, "p3" to 12, "p4" to 14)),
+    )
+    seedArchive(db, "m1", 1, rawRound(round1Golden(), round1Parts().plays, round1Parts().actions))
+    seedProfiles(db)
+    val agreed = settleOnce(adapter, "u1", settleData())
+    assertEquals(false, agreed["corrected"])
+    assertEquals(emptyList<Map<String, Any?>>(), adapter.readCorrectionWindow())
+    assertEquals(1, ledgerRows(db).size, "the agreed ledger row is still staged")
+  }
+
+  @Test
+  fun aCorrectionMaterialisesItsFullRecordNewestFirstAndBounded() = runTest {
+    val db = freshDb()
+    val adapter = DoSettlementDb(sqlHandle(db))
+    // 60 corrections, each with a deterministic appendedAt. The window must
+    // stop at DETECT_WINDOW and never fall back to the oldest rows.
+    for (i in 1..60) {
+      val record = linkedMapOf<String, Any?>(
+        "schemaVersion" to 1,
+        "matchId" to "m$i",
+        "players" to listOf("u1", "u2", "u3", "u4"),
+        "outcomeKind" to SettlementLedger.OUTCOME_CORRECTED,
+        "settledBy" to "u1",
+        "appendedAt" to (i.toLong() * 1_000L),
+      )
+      adapter.appendLedger(record)
+    }
+    val window = adapter.readCorrectionWindow()
+    assertEquals(SettlementLedger.DETECT_WINDOW, window.size)
+    assertEquals((60 downTo 11).map { "m$it" }, window.map { it["matchId"] })
+    // The mirror reuses the ALREADY-RESOLVED appendedAt, not a second clock.
+    assertEquals(60_000, (window[0]["appendedAt"] as Number).toLong())
+
+    val mirror: dynamic = js("db.prepare('SELECT occurred_at FROM corrections_window WHERE event_key = ?')")
+    @Suppress("UNCHECKED_CAST")
+    val rows = mirror.all("m60") as Array<dynamic>
+    assertEquals(1, rows.size)
+    assertEquals(60_000, (rows[0].occurred_at as Number).toLong())
+  }
+
+  @Test
+  fun aCorruptCorrectionFailsClosedAndOnlySilencesTheDetector() = runTest {
+    val db = freshDb()
+    val handle = sqlHandle(db)
+    insertCorrection(db, "m0", "{corrupt", 1L)
+    val adapter = DoSettlementDb(handle)
+
+    val error = assertFailsWith<AuthorityError> { adapter.readCorrectionWindow() }
+    assertEquals("failed-precondition", error.code)
+
+    seedConvergedRound1(db)
+    seedProfiles(db)
+    var response: Map<String, Any?>? = null
+    val lines = captureConsole { response = settleOnce(adapter, "u1", settleData()) }
+    assertEquals(true, response!!["settled"], "a corrupt window never changes the settlement")
+    assertEquals(1, claimCount(db))
+    assertEquals("S62_LEDGER_READ_FAILED matchId=m1", lines.single { it.startsWith("S62_LEDGER_READ_FAILED") })
+    for (line in lines) {
+      assertFalse(line.contains("u1"), "no uid may be logged: $line")
+    }
+  }
+
+  // ── D6 substrate: profileUpdate staging + seed/export seams ─────────────
+
+  @Test
+  fun profileUpdatesAreStagedOncePerHumanWithAbsoluteFieldsAndNeverOnReplay() = runTest {
+    val db = freshDb()
+    seedConvergedRound1(db)
+    seedProfiles(db)
+    val adapter = DoSettlementDb(sqlHandle(db))
+
+    val first = settleOnce(adapter, "u1", settleData())
+    assertEquals(true, first["corrected"])
+    val rows = profileUpdateRows(db)
+    assertEquals(4, rows.size, "one export row per human seat, staged with the claim")
+    assertEquals(
+      setOf("profile:m1:u1", "profile:m1:u2", "profile:m1:u3", "profile:m1:u4"),
+      rows.map { it["event_key"] }.toSet(),
+    )
+    for (row in rows) {
+      @Suppress("UNCHECKED_CAST")
+      val payload = row["payload"] as Map<String, Any?>
+      assertEquals(row["uid"], payload["uid"])
+      assertEquals("m1", payload["matchId"])
+      assertEquals(8, (payload["version"] as Number).toInt(), "the post-correction match version")
+      assertTrue((payload["settledAt"] as Number).toLong() > 0)
+      assertTrue((row["occurred_at"] as Number).toLong() > 0)
+      @Suppress("UNCHECKED_CAST")
+      val fields = payload["fields"] as Map<String, Any?>
+      assertTrue(fields.containsKey("rp"), "the staged fields are the absolute folded values")
+      assertFalse(fields.containsKey("displayName"), "account fields the fold does not own stay out")
+    }
+    val kingPayload = rows.single { it["uid"] == "u1" }["payload"] as Map<String, Any?>
+    @Suppress("UNCHECKED_CAST")
+    val kingFields = kingPayload["fields"] as Map<String, Any?>
+    assertEquals(732, (kingFields["rp"] as Number).toInt())
+
+    settleOnce(adapter, "u2", settleData())
+    assertEquals(4, profileUpdateRows(db).size, "a replay stages no second export row")
+    assertEquals(1, claimCount(db))
+  }
+
+  @Test
+  fun noProfileUpdateIsStagedForABotSeat() = runTest {
+    val db = freshDb()
+    val fields = LinkedHashMap(
+      matchFields(
+        mode = "ROOM",
+        seats = mapOf("p1" to "u1", "p2" to "u2", "p3" to "u3", "p4" to "bot-4"),
+      ),
+    )
+    seedMatch(db, "m1", fields)
+    seedProfiles(db, uids = listOf("u1", "u2", "u3"))
+    val response = settleOnce(DoSettlementDb(sqlHandle(db)), "u1", settleData())
+    assertEquals(true, response["settled"])
+    assertEquals(3, profileUpdateRows(db).size)
+    assertFalse(profileUpdateRows(db).any { it["uid"] == "bot-4" }, "a bot has no account to export")
+  }
+
+  private fun seedPayload(vararg players: Pair<String, Int>): Any? = toPlain(
+    linkedMapOf<String, Any?>(
+      "matchId" to "m1",
+      "players" to players.map { (uid, rp) ->
+        linkedMapOf<String, Any?>(
+          "uid" to uid,
+          "data" to linkedMapOf<String, Any?>("uid" to uid, "rp" to rp),
+        )
+      },
+    ),
+  )
+
+  @Test
+  fun seedSeamUpsertsOnlyHumansAndIsIdempotent() = runTest {
+    val db = freshDb()
+    seedMatch(
+      db, "m1",
+      matchFields(seats = mapOf("p1" to "u1", "p2" to "u2", "p3" to "u3", "p4" to "bot-4")),
+    )
+    val handle = sqlHandle(db)
+    val first = seedProfilesIntoStore(handle, seedPayload("u1" to 690, "bot-4" to 9999))
+    assertEquals(true, first["ok"])
+    assertEquals(1, first["seeded"])
+    assertEquals(1, first["skipped"])
+    assertEquals(690, (profileOf(db, "u1")["rp"] as Number).toInt())
+    val stmt: dynamic = js("db.prepare('SELECT COUNT(*) AS n FROM profiles WHERE uid = ?')")
+    @Suppress("UNCHECKED_CAST")
+    val botRows = stmt.all("bot-4") as Array<dynamic>
+    assertEquals(0, (botRows[0].n as Number).toInt(), "a bot seat never gets a profile")
+
+    seedProfilesIntoStore(handle, seedPayload("u1" to 700))
+    assertEquals(1, rowCount("SELECT COUNT(*) AS n FROM profiles"), "re-seeding upserts, never duplicates")
+    assertEquals(700, (profileOf(db, "u1")["rp"] as Number).toInt())
+  }
+
+  private fun rowCount(query: String): Int {
+    // The IR intrinsic does not reliably resolve Kotlin locals inside a
+    // multi-statement js() IIFE — pass the SQL through a process-global.
+    val globals: dynamic = js("globalThis")
+    globals.__SQLITE_TEST_QUERY = query
+    val stmt: dynamic = js("globalThis.__SQLITE_TEST_DB.prepare(globalThis.__SQLITE_TEST_QUERY)")
+    @Suppress("UNCHECKED_CAST")
+    val rows = stmt.all() as Array<dynamic>
+    return (rows[0].n as Number).toInt()
+  }
+
+  @Test
+  fun seedSeamRefusesMalformedEnvelopesWithoutEchoingAnyUid() = runTest {
+    val db = freshDb()
+    seedMatch(db, "m1", matchFields())
+    val handle = sqlHandle(db)
+    val bad = listOf<Any?>(
+      toPlain(linkedMapOf<String, Any?>("players" to emptyList<Any?>())),
+      toPlain(linkedMapOf<String, Any?>("matchId" to "../bad", "players" to emptyList<Any?>())),
+      toPlain(linkedMapOf<String, Any?>("matchId" to "m1", "players" to "not-an-array")),
+      toPlain(
+        linkedMapOf<String, Any?>(
+          "matchId" to "m1",
+          "players" to listOf(linkedMapOf<String, Any?>("uid" to "SECRET-UID", "data" to 42)),
+        ),
+      ),
+      toPlain(linkedMapOf<String, Any?>("matchId" to "no-such-match", "players" to emptyList<Any?>())),
+    )
+    for (input in bad) {
+      val error = assertFailsWith<AuthorityError> { seedProfilesIntoStore(handle, input) }
+      assertFalse(error.message?.contains("SECRET-UID") == true, "no uid in an error: ${error.message}")
+    }
+    assertEquals(0, rowCount("SELECT COUNT(*) AS n FROM profiles"), "a rejected seed writes nothing")
+  }
+
+  @Test
+  fun exportSeamReturnsBoundedAbsoluteEventsAndFailsClosedOnCorruption() = runTest {
+    val db = freshDb()
+    seedConvergedRound1(db)
+    seedProfiles(db)
+    val handle = sqlHandle(db)
+    settleOnce(DoSettlementDb(handle), "u1", settleData())
+
+    val result = exportEventsFromStore(handle, toPlain(emptyMap<String, Any?>()))
+    assertEquals(true, result["ok"])
+    assertEquals(false, result["hasMore"])
+    @Suppress("UNCHECKED_CAST")
+    val events = result["events"] as List<Map<String, Any?>>
+    assertEquals(4, events.size)
+    assertTrue(events.all { it["kind"] == "profileUpdate" })
+    assertTrue(events.none { (it["eventKey"] as String).startsWith("m1") }, "no ledger row leaks")
+    @Suppress("UNCHECKED_CAST")
+    val fields = events.single { it["uid"] == "u1" }["fields"] as Map<String, Any?>
+    assertEquals(732, (fields["rp"] as Number).toInt())
+
+    val stmt: dynamic = js("db.prepare(\"UPDATE match_outbox SET payload = '{corrupt' WHERE kind = 'profileUpdate'\")")
+    stmt.run()
+    val error = assertFailsWith<AuthorityError> { exportEventsFromStore(handle, null) }
+    assertEquals("failed-precondition", error.code)
+    assertFalse(error.message?.contains("u1") == true, "no uid in an export error")
+  }
+
+  @Test
+  fun exportSeamCapsThePageAtOneHundred() = runTest {
+    val db = freshDb()
+    val payload = toJson(
+      linkedMapOf<String, Any?>(
+        "matchId" to "m1", "uid" to "u1", "version" to 7,
+        "settledAt" to 1L, "fields" to emptyMap<String, Any?>(),
+      ),
+    )
+    val stmt: dynamic = js("db.prepare('INSERT INTO match_outbox(event_key, kind, match_id, uid, payload, occurred_at) VALUES (?,?,?,?,?,?)')")
+    for (i in 1..101) {
+      stmt.run("profile:m$i:u1", "profileUpdate", "m$i", "u1", payload, i.toDouble())
+    }
+    val result = exportEventsFromStore(sqlHandle(db), null)
+    assertEquals(true, result["hasMore"])
+    @Suppress("UNCHECKED_CAST")
+    val events = result["events"] as List<Map<String, Any?>>
+    assertEquals(PROFILE_EXPORT_PAGE_LIMIT, events.size)
+    assertEquals("profile:m1:u1", events[0]["eventKey"], "oldest-first, stable for polling")
   }
 }

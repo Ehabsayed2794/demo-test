@@ -9,6 +9,8 @@
 // stays packaged and importable like everything else.
 
 import com.estemshan.engine.Dealer
+import com.estemshan.functions.AccountDeletion
+import com.estemshan.functions.AdminAccountDeletionDb
 import com.estemshan.functions.AdminDisconnectVoteDb
 import com.estemshan.functions.AdminSettlementDb
 import com.estemshan.functions.AdminTimeoutDb
@@ -208,6 +210,29 @@ val castDisconnectVote = onCall { request ->
 val restoreDisconnectedSeat = onCall { request ->
   SettleScope.promise {
     toPlain(restoreDisconnectOnce(AdminDisconnectVoteDb(), request))
+  }
+}
+
+/**
+ * V1 account deletion (owner ruling 2026-12-01 §6). The in-app confirmation
+ * screen calls this ONE narrow callable; the app never holds an Admin SDK.
+ * The caller's identity is verified by [CallableAuth] inside the core, and a
+ * body uid — if sent — may only confirm the caller owns it. Only the caller's
+ * own player documents and Auth identity are removed; a retry replays the
+ * committed claim and deletes nothing more. The web-resource URL is an owner
+ * follow-up and is not invented here.
+ */
+@JsExport
+@JsName("deleteAccount")
+val deleteAccount = onCall { request ->
+  SettleScope.promise {
+    toPlain(
+      try {
+        AccountDeletion.deleteOnce(AdminAccountDeletionDb(), request)
+      } catch (e: AuthorityError) {
+        throw HttpsError(e.code, e.message)
+      },
+    )
   }
 }
 
