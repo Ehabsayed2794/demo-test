@@ -7,6 +7,8 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.ktx.auth
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ktx.database
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
@@ -34,6 +36,9 @@ object FirebaseModule {
   const val EMULATOR_HOST = "10.0.2.2"
   const val AUTH_EMULATOR_PORT = 9099
   const val FIRESTORE_EMULATOR_PORT = 8080
+
+  /** V1 voice signaling (ADR 0004). Not started by the existing emulator script. */
+  const val DATABASE_EMULATOR_PORT = 9000
 
   /**
    * S61 — the Functions emulator's HTTP port (firebase.json). Debug only:
@@ -77,6 +82,10 @@ object FirebaseModule {
             .setApplicationId("1:000000000000:android:0000000000000000000000")
             .setApiKey(EMULATOR_API_KEY)
             .setProjectId("demo-test-ci")
+            // Realtime Database needs an explicit URL before useEmulator can
+            // run; the namespace keeps emulator data separate from the real
+            // project's voice nodes.
+            .setDatabaseUrl("http://$EMULATOR_HOST:$DATABASE_EMULATOR_PORT?ns=demo-test-ci")
             .build()
         } else {
           if (BuildConfig.FIREBASE_APP_ID == PLACEHOLDER_APP_ID) {
@@ -93,6 +102,8 @@ object FirebaseModule {
             .setApplicationId(BuildConfig.FIREBASE_APP_ID)
             .setApiKey(BuildConfig.FIREBASE_API_KEY)
             .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+            // Voice signaling only (ADR 0004) — Firestore is untouched.
+            .setDatabaseUrl(BuildConfig.FIREBASE_DATABASE_URL)
             .build()
         }
         FirebaseApp.initializeApp(context, options)
@@ -105,11 +116,16 @@ object FirebaseModule {
       // S61: the timeout resolver's callable. useEmulator must be called once
       // before any getHttpsCallable, the same as the other two.
       Firebase.functions.useEmulator(EMULATOR_HOST, FUNCTIONS_EMULATOR_PORT)
+      // V1 voice signaling. Debug only; qa/release use the real database.
+      Firebase.database.useEmulator(EMULATOR_HOST, DATABASE_EMULATOR_PORT)
     }
   }
 
   val auth: FirebaseAuth get() = Firebase.auth
   val db: FirebaseFirestore get() = Firebase.firestore
+
+  /** V1 voice signaling (ADR 0004). Realtime Database, never Firestore. */
+  val database: FirebaseDatabase get() = Firebase.database
 
   /** S61 — the Functions instance the timeout resolver's callable hangs off. */
   val functions: FirebaseFunctions get() = Firebase.functions

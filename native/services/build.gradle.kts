@@ -59,10 +59,17 @@ dependencies {
   // plugin — options are built in code).
   implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
   implementation("com.google.firebase:firebase-firestore-ktx")
+  // V1 voice signaling (ADR 0004): SDP/ICE metadata only, never audio.
+  // Deliberately Realtime Database, never Firestore — Firestore rules are
+  // frozen and its 50k reads/day stay reserved for login and the game.
+  implementation("com.google.firebase:firebase-database-ktx")
   // S61: the resolveDecisionTimeout callable. BOM-managed like the rest.
   implementation("com.google.firebase:firebase-functions-ktx")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+
+  // ADR 0004 / R21: pinned WebRTC AAR. Never float this version.
+  implementation("io.github.webrtc-sdk:android:150.7871.09")
 
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")

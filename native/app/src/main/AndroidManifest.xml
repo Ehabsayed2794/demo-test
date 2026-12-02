@@ -4,6 +4,11 @@
 
   <!-- Multiplayer is online-only (emulator in debug, Firebase in release). -->
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- V1 voice (ADR 0004): push-to-talk audio in casual rooms only; the mic
+    is enabled only while the talk control is held. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
   <application
     android:label="@string/app_name"

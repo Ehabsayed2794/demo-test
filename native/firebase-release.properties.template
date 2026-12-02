@@ -7,7 +7,7 @@
 # app/build.gradle.kts resolves each value in this order:
 #   1. this file (native/firebase-release.properties)
 #   2. environment variable (CI secrets: FIREBASE_PROJECT_ID,
-#      FIREBASE_API_KEY, FIREBASE_APP_ID)
+#      FIREBASE_API_KEY, FIREBASE_APP_ID, FIREBASE_DATABASE_URL)
 #   3. the committed defaults (already public via design-ui/firebase-init.js)
 #
 # The qa build type (human QA, docs/release/HUMAN_QA.md) reads the SAME
@@ -21,3 +21,5 @@
 firebase.projectId=made---estimation-card-game
 firebase.apiKey=AIzaSyAOX64y02461r7oJomYavmOowi9Eyze7KU
 firebase.applicationId=1:261597513798:android:00000000000000000000000000000000
+# V1 voice signaling (ADR 0004). Public, not a secret; fixed after creation.
+firebase.databaseUrl=https://made---estimation-card-game-default-rtdb.europe-west1.firebasedatabase.app
