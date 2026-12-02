@@ -20,6 +20,22 @@ seat over through the engine's own RD19 clock with exactly one applied move and 
 wrote nothing. What is **not** proven is a **real** eviction on the platform: that leg needs the retained
 throwaway account and its own per-step approval, and it did not run.
 
+> **Pointer, 2026-12-02 (platform leg — partial evidence; the text above is history).** A real
+> platform run was performed on the retained throwaway account B (no billing): a temporary Worker
+> `estemshan-e9-eviction` with a temporary D1 database was deployed, a match was seeded twice
+> (idempotent: same seeded/skipped counts), and two `profileUpdate` rows were staged into the DO
+> outbox and drained into D1. The object was then left idle for **>3 minutes with no requests**;
+> Cloudflare's natural idle eviction was used instead of a dashboard Evict (the current dashboard
+> exposes only *Copy ID* / *Open in Data Studio* in the instance menu, so no dashboard confirmation
+> or timestamp exists). The prepared harness's `--phase=after` then reported:
+> `PASS exportEvents answers ok`, `PASS exportEvents returns an events array`,
+> `export page=2 hasMore=false matchEvents=2 expected>=2`, and
+> `PASS one post-eviction profileUpdate per seeded human seat`. `--ack` was **not** used, so
+> `applied_at` remains NULL. This proves the DO→D1 outbox survived **natural** platform eviction;
+> it does **not** prove a dashboard-forced eviction, app-driven settlement, the apply-leg write,
+> or cross-match repeat detection. The temporary Worker and D1 database are still deployed on B
+> and are to be removed after the evidence is accepted.
+
 ---
 
 ## 1. Question and verdict
@@ -299,6 +315,13 @@ statement cursors** (`rowsWritten`), which is what E12-a proved the platform met
 > 100,000-byte limits are enforced (the 2 MB row cap and the 50-query Free cap are **not**). **The
 > real-D1 leg remains [x]**, so item 7's caveat still applies to platform limits. Report:
 > `docs/implementation/Stage0_E8_D1_Atomicity_Report.md`.
+
+> **Pointer, 2026-12-02 (platform leg, item 1 above is history).** The platform eviction leg is no
+> longer wholly open: on account B the DO→D1 outbox survived a **natural idle eviction** and the
+> harness returned two `profileUpdate` events, one per seeded human seat (see the pointer above the
+> verdict). Item 1's caveat still holds for a **dashboard-forced** eviction and for Cloudflare's
+> own metering/timing: no such confirmation exists, and the settlement was staged by a temporary
+> test fixture, not by the app. `--ack` was not used, so the apply-leg has not been exercised.
 
 ---
 
