@@ -25,4 +25,6 @@ object Routes {
   const val SETTINGS = "settings"
   /** V1 account deletion (owner ruling 2026-12-01 §6) — the confirmation screen. */
   const val DELETE_ACCOUNT = "delete_account"
+  /** R21: the user-accessible WebRTC licence notices. */
+  const val THIRD_PARTY_NOTICES = "third_party_notices"
 }

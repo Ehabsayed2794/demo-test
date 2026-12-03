@@ -226,4 +226,8 @@
   <string name="choose_level_preset_rivals_blurb">تعلب بيتباكس، وقرش بيضغط عليك، والجوكر ملوش أمان! 😈</string>
   <string name="choose_level_preset_shark_name">بولة المعلمين 🦈🔥</string>
   <string name="choose_level_preset_shark_blurb">3 معلمين تقال، خد بالك تطلع معاهم سطح الواد حمادة</string>
+  <!-- R21 release gate: the in-app surface for the WebRTC licence notices. -->
+  <string name="settings_notices">إشعارات الجهات الخارجية</string>
+  <string name="notices_title">إشعارات الجهات الخارجية</string>
+  <string name="notices_back">رجوع</string>
 </resources>

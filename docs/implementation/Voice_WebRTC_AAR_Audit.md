@@ -38,10 +38,10 @@ trustworthy. The publisher identity is therefore recorded separately below.
   repository's MIT licence covers the SDK's build wrapper.
 - **Both are permissive.** The safe reading is that the shipped AAR contains BSD-3-Clause
   WebRTC code with an MIT-licensed wrapper, so the app should carry **both** notices.
-- **Release gate:** the app currently has no third-party-licences screen or notice file.
-  Before publishing, add the WebRTC BSD-3-Clause notice and the SDK MIT notice to a
-  user-accessible licences/notices surface. This is a release-task, not a blocker for the
-  local spike.
+- **Release gate — DONE for the in-app surface.** The notices are recorded in
+  `docs/legal/THIRD_PARTY_NOTICES.md` and shipped as `res/raw/third_party_notices.txt`,
+  reachable from `Settings → Third-party notices`. Only the Play Console Data safety
+  declaration remains an owner task before publishing.
 
 ## What is inside the AAR
 

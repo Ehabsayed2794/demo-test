@@ -52,6 +52,7 @@ import com.estemshan.game.ui.room.RoomScreen
 import com.estemshan.game.ui.room.RoomViewModel
 import com.estemshan.game.ui.settings.DeleteAccountRoute
 import com.estemshan.game.ui.settings.SettingsRoute
+import com.estemshan.game.ui.settings.ThirdPartyNoticesRoute
 import com.estemshan.game.ui.sound.LocalSfx
 import com.estemshan.game.ui.sound.ProvideSoundManager
 import com.estemshan.game.ui.splash.SplashScreen
@@ -322,7 +323,11 @@ fun EstemshanNav() {
             nav.navigate(Routes.LOGIN) { popUpTo(Routes.SETTINGS) { inclusive = true } }
           },
           onDeleteAccount = { nav.navigate(Routes.DELETE_ACCOUNT) },
+          onNotices = { nav.navigate(Routes.THIRD_PARTY_NOTICES) },
         )
+      }
+      composable(Routes.THIRD_PARTY_NOTICES) {
+        ThirdPartyNoticesRoute(onBack = { nav.popBackStack() })
       }
       composable(Routes.DELETE_ACCOUNT) {
         DeleteAccountRoute(

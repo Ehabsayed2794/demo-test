@@ -73,6 +73,8 @@ SOFTWARE.
 
 ## Release gate
 
-- [ ] Add the two notices above to an in-app, user-accessible licences/notices screen.
+- [x] Add the two notices above to an in-app, user-accessible licences/notices screen —
+  `Settings → Third-party notices` (`Routes.THIRD_PARTY_NOTICES`, `ThirdPartyNoticesScreen.kt`),
+  backed by `res/raw/third_party_notices.txt`.
 - [ ] Confirm the Play Console Data safety declaration mentions `RECORD_AUDIO` and
       peer-to-peer voice only (no recording, no transcription, no server audio storage).

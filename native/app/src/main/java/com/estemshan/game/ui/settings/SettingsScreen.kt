@@ -46,6 +46,7 @@ fun SettingsRoute(
   versionName: String = BuildConfig.VERSION_NAME,
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
+  onNotices: () -> Unit,
 ) {
   val context = LocalContext.current
   val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(context))
@@ -57,6 +58,7 @@ fun SettingsRoute(
     onSoundChange = vm::setSoundEnabled,
     onSignOut = onSignOut,
     onDeleteAccount = onDeleteAccount,
+    onNotices = onNotices,
   )
 }
 
@@ -68,6 +70,7 @@ fun SettingsScreen(
   onSoundChange: (Boolean) -> Unit,
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
+  onNotices: () -> Unit,
 ) {
   val context = LocalContext.current
   Column(
@@ -127,6 +130,12 @@ fun SettingsScreen(
       },
       modifier = Modifier.fillMaxWidth(),
     ) { Text(stringResource(R.string.settings_delete_account_web)) }
+
+    // R21: legal notices for the bundled WebRTC binary (BSD-3 + MIT).
+    TextButton(
+      onClick = onNotices,
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_notices)) }
   }
 }
 
@@ -144,6 +153,7 @@ private fun SettingsPreview() {
       onSoundChange = {},
       onSignOut = {},
       onDeleteAccount = {},
+      onNotices = {},
     )
   }
 }

@@ -331,4 +331,8 @@
   <string name="choose_level_preset_rivals_blurb">A cautious Fox, a pressing Shark, and a wildcard Joker.</string>
   <string name="choose_level_preset_shark_name">The Shark Tank</string>
   <string name="choose_level_preset_shark_blurb">Three Veterans who bid high and come hunting.</string>
+  <!-- R21 release gate: the in-app surface for the WebRTC licence notices. -->
+  <string name="settings_notices">Third-party notices</string>
+  <string name="notices_title">Third-party notices</string>
+  <string name="notices_back">Back</string>
 </resources>
