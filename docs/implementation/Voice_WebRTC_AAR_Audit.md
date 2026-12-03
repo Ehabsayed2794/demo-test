@@ -198,6 +198,14 @@ audio-path gates have now passed locally; no claim of cross-device audio is made
 - `ThreePeerVoiceDeviceTest` then ran the **full three-speaker mesh** on the emulator: six
   WebRTC peer connections, all three offer/answer exchanges, all six legs `CONNECTED`, and
   `bytesSent > 0` / `bytesReceived > 0` on every pair. **1 test, 0 failures** (3.25 s).
+- **CI gate (2026-12-03):** PR #204's `instrumented` job was cancelled at the 35-minute cap
+  because the workflow started only `firestore,auth,functions`: the new voice tests pointed
+  `FirebaseDatabase.useEmulator` at port 9000, so `await()` blocked with no server. Fixed by
+  adding `database` (port 9000, `database.rules.json` = the published UID-scoped voice rules)
+  to `firebase.json` and to the `--only` list and readiness probe of the Android emulator jobs,
+  bounding the awaits with `withTimeout(10_000)` and each voice test with a 90 s timeout, and
+  limiting the Gradle step to 25 minutes. All five voice device tests pass locally against the
+  repo's own `firebase.json` emulator set.
 - **Not yet verified:** two physical devices and carrier/NAT behaviour. Everything that can
   be checked locally is now green; the devices remain the release gate.
 

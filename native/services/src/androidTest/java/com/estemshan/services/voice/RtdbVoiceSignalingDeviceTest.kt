@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,7 +110,10 @@ class RtdbVoiceSignalingDeviceTest {
         candidates = candidateMap
         updatedAt = System.currentTimeMillis()
       }
-      scope.launch { signaling.publish(roomId, uid, snapshot) }
+      scope.launch {
+        runCatching { withTimeout(10_000) { signaling.publish(roomId, uid, snapshot) } }
+          .onFailure { errors.add("signaling timed out") }
+      }
     }
 
     private fun serialize(candidate: IceCandidate): String =
@@ -121,7 +125,7 @@ class RtdbVoiceSignalingDeviceTest {
     }
   }
 
-  @Test
+  @Test(timeout = 90_000)
   fun twoUsersNegotiateVoiceThroughRealtimeDatabase() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
@@ -134,8 +138,12 @@ class RtdbVoiceSignalingDeviceTest {
     EmulatorSuite.reset()
 
     val roomId = "voice-${System.currentTimeMillis()}"
-    val callerClient = kotlinx.coroutines.runBlocking { EmulatorSuite.client(context, "voice-caller") }
-    val calleeClient = kotlinx.coroutines.runBlocking { EmulatorSuite.client(context, "voice-callee") }
+    val callerClient = kotlinx.coroutines.runBlocking {
+      withTimeout(10_000) { EmulatorSuite.client(context, "voice-caller") }
+    }
+    val calleeClient = kotlinx.coroutines.runBlocking {
+      withTimeout(10_000) { EmulatorSuite.client(context, "voice-callee") }
+    }
     val callerSignaling = RtdbVoiceSignaling(callerClient.database)
     val calleeSignaling = RtdbVoiceSignaling(calleeClient.database)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

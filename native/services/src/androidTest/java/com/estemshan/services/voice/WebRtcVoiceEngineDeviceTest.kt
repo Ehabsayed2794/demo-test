@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class WebRtcVoiceEngineDeviceTest {
 
-  @Test
+  @Test(timeout = 90_000)
   fun nativeEngineLoadsAndPushToTalkStartsMuted() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     runCatching {

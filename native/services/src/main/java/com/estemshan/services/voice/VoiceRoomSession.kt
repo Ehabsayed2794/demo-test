@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.webrtc.AudioTrack
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
@@ -55,7 +56,7 @@ class VoiceRoomSession(
     // A crashed app must not leave its SDP/ICE node behind; the server
     // removes this user's whole peer node when the socket drops.
     scope.launch {
-      runCatching { signaling.removeOnDisconnect(roomId, selfUid) }
+      runCatching { withTimeout(10_000) { signaling.removeOnDisconnect(roomId, selfUid) } }
     }
   }
 
@@ -71,7 +72,9 @@ class VoiceRoomSession(
     sessions.values.forEach { runCatching { it.close() } }
     // Normal leave: remove the signaling node before cancelling the scope,
     // so no SDP/ICE metadata survives the room. Best-effort only.
-    runCatching { runBlocking { signaling.remove(roomId, selfUid) } }
+    runCatching {
+      runBlocking { withTimeout(10_000) { signaling.remove(roomId, selfUid) } }
+    }
     scope.cancel()
     engine.close()
   }

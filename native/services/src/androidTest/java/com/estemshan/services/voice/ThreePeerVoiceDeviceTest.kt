@@ -111,7 +111,7 @@ class ThreePeerVoiceDeviceTest {
     }
   }
 
-  @Test
+  @Test(timeout = 90_000)
   fun threeSpeakersExchangeAudioOverThreePeerConnections() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     runCatching {

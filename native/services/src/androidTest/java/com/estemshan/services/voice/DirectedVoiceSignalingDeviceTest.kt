@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.estemshan.services.EmulatorSuite
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,14 +17,14 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class DirectedVoiceSignalingDeviceTest {
 
-  @Test
+  @Test(timeout = 90_000)
   fun aSignalReachesOnlyItsAddressedPeer() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     EmulatorSuite.reset()
     val roomId = "dir-${System.currentTimeMillis()}"
-    val caller = runBlocking { EmulatorSuite.client(context, "dir-caller") }
-    val callee = runBlocking { EmulatorSuite.client(context, "dir-callee") }
-    val bystander = runBlocking { EmulatorSuite.client(context, "dir-bystander") }
+    val caller = runBlocking { withTimeout(10_000) { EmulatorSuite.client(context, "dir-caller") } }
+    val callee = runBlocking { withTimeout(10_000) { EmulatorSuite.client(context, "dir-callee") } }
+    val bystander = runBlocking { withTimeout(10_000) { EmulatorSuite.client(context, "dir-bystander") } }
     val callerSignaling = RtdbVoiceSignaling(caller.database)
     val calleeSignaling = RtdbVoiceSignaling(callee.database)
     val bystanderSignaling = RtdbVoiceSignaling(bystander.database)
@@ -42,16 +43,18 @@ class DirectedVoiceSignalingDeviceTest {
     }
     try {
       runBlocking {
-        callerSignaling.publishTo(
-          roomId,
-          caller.uid,
-          callee.uid,
-          VoiceSignal().apply {
-            sdp = "v=0"
-            candidates = mapOf("c0" to "candidate:1")
-            updatedAt = System.currentTimeMillis()
-          },
-        )
+        withTimeout(10_000) {
+          callerSignaling.publishTo(
+            roomId,
+            caller.uid,
+            callee.uid,
+            VoiceSignal().apply {
+              sdp = "v=0"
+              candidates = mapOf("c0" to "candidate:1")
+              updatedAt = System.currentTimeMillis()
+            },
+          )
+        }
       }
       assertTrue(latch.await(15, TimeUnit.SECONDS))
       assertEquals("v=0", received.get().sdp)

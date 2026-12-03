@@ -90,7 +90,7 @@ class VoiceSessionLoopbackDeviceTest {
     }
   }
 
-  @Test
+  @Test(timeout = 90_000)
   fun twoSessionsNegotiateAndExchangeAudio() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     runCatching {

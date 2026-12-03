@@ -10,6 +10,7 @@ import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
@@ -109,7 +110,8 @@ object EmulatorSuite {
     val db = FirebaseFirestore.getInstance(app).apply { useEmulator(HOST, FIRESTORE_PORT) }
     val functions = FirebaseFunctions.getInstance(app).apply { useEmulator(HOST, FUNCTIONS_PORT) }
     val database = FirebaseDatabase.getInstance(app).apply { useEmulator(HOST, DATABASE_PORT) }
-    val uid = auth.signInAnonymously().await().user!!.uid
+    // A missing or slow emulator must fail the test, not hang it forever.
+    val uid = withTimeout(10_000) { auth.signInAnonymously().await().user!!.uid }
     return ClientFirebase(db, uid, functions, database)
   }
 
