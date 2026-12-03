@@ -195,9 +195,11 @@ audio-path gates have now passed locally; no claim of cross-device audio is made
   state, never a mic open. Permission is checked before the engine is created.
 - The three earlier voice instrumented tests still pass after the refactor, and the full
   CI-equivalent Gradle build is green.
-- **Not yet verified:** a full three-peer mesh exchanging audio. The local tests cover a
-  two-peer audio path and a directed signaling delivery, not simultaneous mesh audio. Two
-  physical devices remain the release gate before room voice can be called proven.
+- `ThreePeerVoiceDeviceTest` then ran the **full three-speaker mesh** on the emulator: six
+  WebRTC peer connections, all three offer/answer exchanges, all six legs `CONNECTED`, and
+  `bytesSent > 0` / `bytesReceived > 0` on every pair. **1 test, 0 failures** (3.25 s).
+- **Not yet verified:** two physical devices and carrier/NAT behaviour. Everything that can
+  be checked locally is now green; the devices remain the release gate.
 
 ## Risks and limits
 
