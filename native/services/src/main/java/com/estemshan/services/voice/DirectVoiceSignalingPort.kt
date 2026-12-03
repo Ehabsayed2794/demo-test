@@ -19,4 +19,9 @@ interface DirectVoiceSignalingPort {
     toUid: String,
     onChange: (VoiceSignal?) -> Unit,
   ): AutoCloseable
+
+  /** Cleanup on a normal leave and on a dropped socket. */
+  suspend fun remove(roomId: String, uid: String)
+
+  suspend fun removeOnDisconnect(roomId: String, uid: String)
 }
