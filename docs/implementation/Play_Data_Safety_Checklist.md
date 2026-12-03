@@ -11,18 +11,32 @@
 
 ## 0. Two blockers before you submit the form
 
-1. **The account-deletion URL in the app is dead.** `SettingsScreen.kt` points to
-   `https://ehabsayed2794.github.io/demo-test/account-deletion/`. On 2026-12-03 both that
-   URL and `https://ehabsayed2794.github.io/demo-test/` returned **HTTP 404**, and GitHub's
-   Pages API returned 404 (no Pages site). The file exists at
-   `docs/account-deletion/index.html` and was committed as `247de69`, but nothing is serving
-   it. **Decide and publish a live URL before release**, then update `SettingsScreen.kt` if
-   the URL changes. Options: enable GitHub Pages on `main` with `/docs` as source, or serve
-   it from the existing Firebase Hosting / Vercel site. Do not put a 404 URL in Play Console.
-2. **No published privacy-policy URL exists.** `docs/release/play-listing.md` has a skeleton
-   and `docs/implementation/Stage0_E13_Play_Policy_Report.md` lists it as an open item; a
-   draft page is now at `docs/privacy/index.html`, but it still needs the owner's legal
-   entity/contact details and must be published at a stable public URL.
+**Owner decision 2026-12-03:** publish both pages with **GitHub Pages**, source `main` /
+`docs`. Stable URLs:
+
+- Deletion: `https://ehabsayed2794.github.io/demo-test/account-deletion/`
+- Privacy: `https://ehabsayed2794.github.io/demo-test/privacy/`
+
+**Prerequisite — not done by the assistant:** on 2026-12-03 both URLs returned **HTTP 404**,
+GitHub's Pages API returned 404 (`has_pages: false`), and neither page exists on `main` yet
+(`docs/account-deletion/index.html` from `247de69` and `docs/privacy/index.html` from
+`99defa4` are both only on this branch). The owner must **merge this branch into `main` first**,
+then enable Pages; otherwise `main/docs` will still serve 404. Vercel is deliberately not
+used: it is the retiring web version and its URL can disappear.
+
+Steps for the owner:
+
+1. Merge `docs/v1-scope-reconciliation` into `main` (including the privacy page and the
+   in-app privacy link).
+2. GitHub → repository → **Settings → Pages** → Build and deployment → Source:
+   **Deploy from a branch** → Branch `main`, folder `/docs` → Save.
+3. Wait a few minutes, then open both URLs above. They must return HTTP 200.
+4. Fill the owner TODOs in `docs/privacy/index.html` (controller name, contact email,
+   children's position) before treating the page as final.
+
+The whole `docs/` folder becomes public; that is acceptable because the repository is already
+public. If internal documents must not be published, move the two pages to `docs/site/` and
+set Pages' source folder to `/docs/site` instead, then update the app URLs.
 
 ## 1. What the app actually does (source of truth)
 

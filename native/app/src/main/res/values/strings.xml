@@ -341,6 +341,7 @@
   <string name="room_voice_failed">Voice unavailable: %1$s</string>
 
   <!-- R21 release gate: the in-app surface for the WebRTC licence notices. -->
+  <string name="settings_privacy">Privacy policy</string>
   <string name="settings_notices">Third-party notices</string>
   <string name="notices_title">Third-party notices</string>
   <string name="notices_back">Back</string>

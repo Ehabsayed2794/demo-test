@@ -34,6 +34,10 @@ import com.estemshan.game.ui.theme.EstemshanTheme
 private const val ACCOUNT_DELETION_WEB_URL =
   "https://ehabsayed2794.github.io/demo-test/account-deletion/"
 
+/** Published with the deletion page from main/docs via GitHub Pages. */
+private const val PRIVACY_POLICY_WEB_URL =
+  "https://ehabsayed2794.github.io/demo-test/privacy/"
+
 /**
  * Minimal settings (spec 01): account, sound, logout, delete account.
  * Stateless except for the injected VM — every row shows real state. The
@@ -130,6 +134,14 @@ fun SettingsScreen(
       },
       modifier = Modifier.fillMaxWidth(),
     ) { Text(stringResource(R.string.settings_delete_account_web)) }
+
+    // Play policy: the privacy policy must also be reachable inside the app.
+    TextButton(
+      onClick = {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_WEB_URL)))
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_privacy)) }
 
     // R21: legal notices for the bundled WebRTC binary (BSD-3 + MIT).
     TextButton(

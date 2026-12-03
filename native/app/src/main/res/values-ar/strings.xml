@@ -236,6 +236,7 @@
   <string name="room_voice_failed">الصوت غير متاح: %1$s</string>
 
   <!-- R21 release gate: the in-app surface for the WebRTC licence notices. -->
+  <string name="settings_privacy">سياسة الخصوصية</string>
   <string name="settings_notices">إشعارات الجهات الخارجية</string>
   <string name="notices_title">إشعارات الجهات الخارجية</string>
   <string name="notices_back">رجوع</string>
