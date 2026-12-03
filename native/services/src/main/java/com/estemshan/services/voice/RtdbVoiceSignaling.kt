@@ -1,5 +1,6 @@
 package com.estemshan.services.voice
 
+import android.util.Log
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -13,13 +14,25 @@ import kotlinx.coroutines.tasks.await
  * its rules are frozen and its free reads belong to login and the game.
  */
 class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalingPort {
+  companion object {
+    private const val TAG = "RtdbVoiceSignaling"
+  }
+
 
   override suspend fun publish(roomId: String, uid: String, signal: VoiceSignal) {
     require(signal.isPublishable()) {
       "voice signal needs an sdp and a non-zero updatedAt"
     }
+    // Write an explicit map, not the bean: Firebase's bean mapper also sees
+    // isPublishable() as a `publishable` property and would add a meaningless
+    // field to every signaling node.
+    val value = mutableMapOf<String, Any?>(
+      "sdp" to signal.sdp,
+      "updatedAt" to signal.updatedAt,
+    )
+    signal.candidates?.let { value["candidates"] = it }
     database.getReference(VoiceSignalingPaths.peer(roomId, uid))
-      .setValue(signal)
+      .setValue(value)
       .await()
   }
 
@@ -44,12 +57,36 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalin
     val ref = database.getReference(VoiceSignalingPaths.peer(roomId, peerUid))
     val listener = object : ValueEventListener {
       override fun onDataChange(snapshot: DataSnapshot) {
-        onChange(snapshot.getValue(VoiceSignal::class.java))
+        // Read the known fields explicitly. Bean deserialization is both
+        // stricter than needed here and confused by isPublishable(), and a
+        // malformed peer node must be "no signal", never a main-thread crash.
+        val sdp = runCatching { snapshot.child("sdp").getValue(String::class.java) }.getOrNull()
+        if (sdp.isNullOrBlank()) {
+          onChange(null)
+          return
+        }
+        val candidates = mutableMapOf<String, String>()
+        snapshot.child("candidates").children.forEach { child ->
+          val key = child.key
+          val value = runCatching { child.getValue(String::class.java) }.getOrNull()
+          if (key != null && value != null) candidates[key] = value
+        }
+        val updatedAt = runCatching {
+          snapshot.child("updatedAt").getValue(Long::class.javaObjectType)
+        }.getOrNull() ?: 0L
+        onChange(
+          VoiceSignal().apply {
+            this.sdp = sdp
+            this.candidates = candidates
+            this.updatedAt = updatedAt
+          },
+        )
       }
 
       override fun onCancelled(error: DatabaseError) {
         // A denied read (rules) or a lost connection is "no signal", not a
         // crash: the caller can keep listening and retry on the next event.
+        Log.w(TAG, "voice read cancelled at $roomId/$peerUid: ${error.message}")
         onChange(null)
       }
     }

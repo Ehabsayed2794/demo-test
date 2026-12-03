@@ -151,8 +151,37 @@ in that same process using the production `VoiceSession` negotiation code:
 - Logcat: `WebRtcAudioRecordExternal: verifyAudioConfig: PASS`, record START → STOP.
 
 This verifies the audio path and the negotiation code end to end **within one device**.
-Firebase signaling (SDP/ICE over Realtime Database) and two physical devices are still
-separate gates; no claim about cross-device audio is made here.
+Firebase signaling and two physical devices were still separate gates at that point; no
+claim about cross-device audio was made there.
+
+## Signaling check (Firebase emulators)
+
+`RtdbVoiceSignalingDeviceTest` then ran two **signed-in Firebase users** against the local
+Auth and Realtime Database emulators, with the published UID-scoped rules loaded by
+`firebase-tools` into the emulator's default namespace:
+
+- **1 test, 0 failures, 0 errors, 0 skipped** (6.515 s).
+- Caller and callee exchanged real SDP and ICE through
+  `voice/{roomId}/peers/{uid}`; both peer connections reached `CONNECTED`; the callee got
+  a remote audio track; `bytesSent > 0` and `bytesReceived > 0` were asserted; logcat shows
+  record START → `verifyAudioConfig: PASS` → STOP.
+- No Firestore document was written by the voice path.
+
+Two real defects were found by this gate and fixed in the production code:
+
+1. All-digit candidate keys (`"0"`, `"1"`) are coerced into a JSON **array** by Realtime
+   Database, which then crashes `getValue(Map::class.java)`. `VoiceSignal.isPublishable()`
+   now refuses such keys, and the test uses `c0`, `c1`, …
+2. Firebase's bean mapper treated `isPublishable()` as a writable `publishable` property
+   and emitted meaningless fields. `RtdbVoiceSignaling` now writes an explicit map and reads
+   known children explicitly, and logs a cancelled read instead of silently ignoring it.
+
+The debug database URL was also corrected to the emulator's default namespace
+`demo-test-ci-default-rtdb`; using a custom namespace silently loads **no rules** and
+would make the local auth check meaningless.
+
+The remaining gate is **two physical Android devices**. All signaling, negotiation and
+audio-path gates have now passed locally; no claim of cross-device audio is made here.
 
 ## Risks and limits
 

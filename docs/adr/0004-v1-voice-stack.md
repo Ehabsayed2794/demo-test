@@ -99,8 +99,11 @@ The 2026-12-02 research (primary sources only) found that:
   `RECORD_AUDIO` disclosure must match actual behaviour.
 - Symmetric-NAT pairs will show "unreachable" without TURN. This is an accepted V1 state, to be
   surfaced in the UI, not treated as a defect.
-- The self-built stack has no vendor support SLA; the plan's day-1 "two devices, one audio
-  track" spike remains the first integration step.
+- The self-built stack has no vendor support SLA. The local legs of the "two devices, one
+  audio track" spike have passed (one-device two-peer audio, then Firebase-authenticated
+  signaling through Realtime Database emulators — see
+  `docs/implementation/Voice_WebRTC_AAR_Audit.md`). **Two physical devices remain** before
+  room integration; those local tests do not prove carrier/NAT behaviour.
 
 ### What this ADR does not change
 

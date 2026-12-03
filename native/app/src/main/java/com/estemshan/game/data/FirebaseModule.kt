@@ -83,9 +83,13 @@ object FirebaseModule {
             .setApiKey(EMULATOR_API_KEY)
             .setProjectId("demo-test-ci")
             // Realtime Database needs an explicit URL before useEmulator can
-            // run; the namespace keeps emulator data separate from the real
-            // project's voice nodes.
-            .setDatabaseUrl("http://$EMULATOR_HOST:$DATABASE_EMULATOR_PORT?ns=demo-test-ci")
+            // run. The namespace must be the emulator's default
+            // (`demo-test-ci-default-rtdb`): that is where firebase-tools
+            // loads database.rules.json, so a custom namespace would run with
+            // open rules and silently defeat the auth check.
+            .setDatabaseUrl(
+              "http://$EMULATOR_HOST:$DATABASE_EMULATOR_PORT?ns=demo-test-ci-default-rtdb",
+            )
             .build()
         } else {
           if (BuildConfig.FIREBASE_APP_ID == PLACEHOLDER_APP_ID) {
