@@ -140,6 +140,20 @@ capture, playback, or that two devices can hear each other. The emulator overrid
 sample rate to 8 kHz, which is an emulator limitation, not production behaviour. The
 two-device spike remains the gate before room integration.
 
+A second instrumented test, `VoiceSessionLoopbackDeviceTest`, then ran two real WebRTC legs
+in that same process using the production `VoiceSession` negotiation code:
+
+- **1 test, 0 failures, 0 errors, 0 skipped** (2.812 s).
+- Real offer → answer → trickled ICE; both peer connections reached `CONNECTED`; the callee
+  received a remote `AudioTrack`.
+- After push-to-talk was held, WebRTC reported `bytesSent > 0` on the offerer and
+  `bytesReceived > 0` on the callee, and the microphone recorded for the duration.
+- Logcat: `WebRtcAudioRecordExternal: verifyAudioConfig: PASS`, record START → STOP.
+
+This verifies the audio path and the negotiation code end to end **within one device**.
+Firebase signaling (SDP/ICE over Realtime Database) and two physical devices are still
+separate gates; no claim about cross-device audio is made here.
+
 ## Risks and limits
 
 - **Size:** the AAR is ~47 MiB and contains four ABIs. A universal APK grows accordingly;
