@@ -13,7 +13,9 @@ import kotlinx.coroutines.tasks.await
  * Writes under `voice/$roomId/peers/$uid` only. Firestore is never touched —
  * its rules are frozen and its free reads belong to login and the game.
  */
-class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalingPort {
+class RtdbVoiceSignaling(private val database: FirebaseDatabase) :
+  VoiceSignalingPort,
+  DirectVoiceSignalingPort {
   companion object {
     private const val TAG = "RtdbVoiceSignaling"
   }
@@ -23,16 +25,8 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalin
     require(signal.isPublishable()) {
       "voice signal needs an sdp and a non-zero updatedAt"
     }
-    // Write an explicit map, not the bean: Firebase's bean mapper also sees
-    // isPublishable() as a `publishable` property and would add a meaningless
-    // field to every signaling node.
-    val value = mutableMapOf<String, Any?>(
-      "sdp" to signal.sdp,
-      "updatedAt" to signal.updatedAt,
-    )
-    signal.candidates?.let { value["candidates"] = it }
     database.getReference(VoiceSignalingPaths.peer(roomId, uid))
-      .setValue(value)
+      .setValue(signalMap(signal))
       .await()
   }
 
@@ -57,30 +51,7 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalin
     val ref = database.getReference(VoiceSignalingPaths.peer(roomId, peerUid))
     val listener = object : ValueEventListener {
       override fun onDataChange(snapshot: DataSnapshot) {
-        // Read the known fields explicitly. Bean deserialization is both
-        // stricter than needed here and confused by isPublishable(), and a
-        // malformed peer node must be "no signal", never a main-thread crash.
-        val sdp = runCatching { snapshot.child("sdp").getValue(String::class.java) }.getOrNull()
-        if (sdp.isNullOrBlank()) {
-          onChange(null)
-          return
-        }
-        val candidates = mutableMapOf<String, String>()
-        snapshot.child("candidates").children.forEach { child ->
-          val key = child.key
-          val value = runCatching { child.getValue(String::class.java) }.getOrNull()
-          if (key != null && value != null) candidates[key] = value
-        }
-        val updatedAt = runCatching {
-          snapshot.child("updatedAt").getValue(Long::class.javaObjectType)
-        }.getOrNull() ?: 0L
-        onChange(
-          VoiceSignal().apply {
-            this.sdp = sdp
-            this.candidates = candidates
-            this.updatedAt = updatedAt
-          },
-        )
+        onChange(signalFrom(snapshot))
       }
 
       override fun onCancelled(error: DatabaseError) {
@@ -92,5 +63,71 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) : VoiceSignalin
     }
     ref.addValueEventListener(listener)
     return AutoCloseable { ref.removeEventListener(listener) }
+  }
+
+  override suspend fun publishTo(
+    roomId: String,
+    fromUid: String,
+    toUid: String,
+    signal: VoiceSignal,
+  ) {
+    require(signal.isPublishable()) {
+      "voice signal needs an sdp and a non-zero updatedAt"
+    }
+    database.getReference(VoiceSignalingPaths.signal(roomId, fromUid, toUid))
+      .setValue(signalMap(signal))
+      .await()
+  }
+
+  override fun observeFrom(
+    roomId: String,
+    fromUid: String,
+    toUid: String,
+    onChange: (VoiceSignal?) -> Unit,
+  ): AutoCloseable {
+    val ref = database.getReference(VoiceSignalingPaths.signal(roomId, fromUid, toUid))
+    val listener = object : ValueEventListener {
+      override fun onDataChange(snapshot: DataSnapshot) = onChange(signalFrom(snapshot))
+
+      override fun onCancelled(error: DatabaseError) {
+        Log.w(TAG, "voice read cancelled at $roomId/$fromUid/to/$toUid: ${error.message}")
+        onChange(null)
+      }
+    }
+    ref.addValueEventListener(listener)
+    return AutoCloseable { ref.removeEventListener(listener) }
+  }
+
+  private fun signalMap(signal: VoiceSignal): Map<String, Any?> {
+    val value = mutableMapOf<String, Any?>(
+      "sdp" to signal.sdp,
+      "updatedAt" to signal.updatedAt,
+    )
+    signal.candidates?.let { value["candidates"] = it }
+    return value
+  }
+
+  /**
+   * Read known fields explicitly: bean deserialization is stricter than needed
+   * here and is confused by `isPublishable()`. A malformed node is "no signal",
+   * never a main-thread crash.
+   */
+  private fun signalFrom(snapshot: DataSnapshot): VoiceSignal? {
+    val sdp = runCatching { snapshot.child("sdp").getValue(String::class.java) }.getOrNull()
+    if (sdp.isNullOrBlank()) return null
+    val candidates = mutableMapOf<String, String>()
+    snapshot.child("candidates").children.forEach { child ->
+      val key = child.key
+      val value = runCatching { child.getValue(String::class.java) }.getOrNull()
+      if (key != null && value != null) candidates[key] = value
+    }
+    val updatedAt = runCatching {
+      snapshot.child("updatedAt").getValue(Long::class.javaObjectType)
+    }.getOrNull() ?: 0L
+    return VoiceSignal().apply {
+      this.sdp = sdp
+      this.candidates = candidates
+      this.updatedAt = updatedAt
+    }
   }
 }

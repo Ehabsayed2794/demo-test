@@ -18,6 +18,17 @@ class VoiceSignalingPathsTest {
   }
 
   @Test
+  fun buildsTheDirectedSignalPath() {
+    assertEquals(
+      "voice/room-1/peers/uid-a/to/uid-b",
+      VoiceSignalingPaths.signal("room-1", "uid-a", "uid-b"),
+    )
+    assertThrows(IllegalArgumentException::class.java) {
+      VoiceSignalingPaths.signal("room.1", "uid-a", "uid-b")
+    }
+  }
+
+  @Test
   fun rejectsEveryFirebaseForbiddenCharacter() {
     listOf(".", "#", "$", "[", "]", "/").forEach { forbidden ->
       assertThrows(IllegalArgumentException::class.java) {

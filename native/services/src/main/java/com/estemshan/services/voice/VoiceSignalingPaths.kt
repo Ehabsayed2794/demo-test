@@ -17,6 +17,14 @@ object VoiceSignalingPaths {
 
   fun candidates(roomId: String, uid: String): String = "${peer(roomId, uid)}/candidates"
 
+  /**
+   * A signal from [fromUid] addressed to [toUid]. Each sender owns the node,
+   * so the published UID-scoped rules authorize it; each recipient reads only
+   * a peer node whose uid it already knows from the room roster.
+   */
+  fun signal(roomId: String, fromUid: String, toUid: String): String =
+    "${peer(roomId, fromUid)}/to/$toUid"
+
   fun isValidKey(value: String): Boolean =
     value.isNotEmpty() && value.none { it in FORBIDDEN }
 

@@ -103,8 +103,10 @@ The 2026-12-02 research (primary sources only) found that:
 - The self-built stack has no vendor support SLA. The local legs of the "two devices, one
   audio track" spike have passed (one-device two-peer audio, then Firebase-authenticated
   signaling through Realtime Database emulators — see
-  `docs/implementation/Voice_WebRTC_AAR_Audit.md`). **Two physical devices remain** before
-  room integration; those local tests do not prove carrier/NAT behaviour.
+  `docs/implementation/Voice_WebRTC_AAR_Audit.md`). The waiting room is now wired with a
+  muted-by-default push-to-talk control and directed per-peer signaling. **Two physical
+  devices remain** before room voice can be called proven; local tests do not prove
+  carrier/NAT behaviour or a full three-peer mesh.
 
 ### What this ADR does not change
 

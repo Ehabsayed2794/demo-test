@@ -331,6 +331,15 @@
   <string name="choose_level_preset_rivals_blurb">A cautious Fox, a pressing Shark, and a wildcard Joker.</string>
   <string name="choose_level_preset_shark_name">The Shark Tank</string>
   <string name="choose_level_preset_shark_blurb">Three Veterans who bid high and come hunting.</string>
+  <!-- V1 push-to-talk in casual rooms only (ADR 0004). -->
+  <string name="room_voice_title">Voice chat</string>
+  <string name="room_voice_starting">Connecting voice…</string>
+  <string name="room_voice_hint">Hold to talk. Muted by default.</string>
+  <string name="room_voice_ptt">Hold to talk</string>
+  <string name="room_voice_allow">Allow microphone</string>
+  <string name="room_voice_unavailable">Voice unavailable now</string>
+  <string name="room_voice_failed">Voice unavailable: %1$s</string>
+
   <!-- R21 release gate: the in-app surface for the WebRTC licence notices. -->
   <string name="settings_notices">Third-party notices</string>
   <string name="notices_title">Third-party notices</string>

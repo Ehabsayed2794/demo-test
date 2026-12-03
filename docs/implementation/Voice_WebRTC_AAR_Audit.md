@@ -183,6 +183,22 @@ would make the local auth check meaningless.
 The remaining gate is **two physical Android devices**. All signaling, negotiation and
 audio-path gates have now passed locally; no claim of cross-device audio is made here.
 
+## Room integration (2026-12-03)
+
+- The waiting room now owns one `RoomVoiceSession`: a push-to-talk control, muted by default,
+  open only while held. `VoiceRoomPeers` picks the local user plus at most three others; a
+  fifth speaker sees "voice unavailable now". Ranked never reaches this screen.
+- Signaling is now **directed** — `voice/{room}/peers/{from}/to/{to}` — so each of up to four
+  speakers has a distinct signal node. `DirectedVoiceSignalingDeviceTest` verified delivery
+  to the addressed peer against the emulator's published rules (1 test, 0 failures).
+- Runtime `RECORD_AUDIO` is requested from the room; denial shows an honest unavailable
+  state, never a mic open. Permission is checked before the engine is created.
+- The three earlier voice instrumented tests still pass after the refactor, and the full
+  CI-equivalent Gradle build is green.
+- **Not yet verified:** a full three-peer mesh exchanging audio. The local tests cover a
+  two-peer audio path and a directed signaling delivery, not simultaneous mesh audio. Two
+  physical devices remain the release gate before room voice can be called proven.
+
 ## Risks and limits
 
 - **Size:** the AAR is ~47 MiB and contains four ABIs. A universal APK grows accordingly;
