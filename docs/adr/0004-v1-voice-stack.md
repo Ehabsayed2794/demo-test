@@ -91,8 +91,9 @@ The 2026-12-02 research (primary sources only) found that:
 - Licence note: the published POM declares **BSD-3-Clause**, while the `webrtc-sdk/android`
   repository's `LICENSE` file says **MIT**. Both are permissive; the audit treats the native
   WebRTC code as BSD-3-Clause and the build wrapper as MIT, so **both notices must ship** in a
-  user-accessible licences/notices surface before release. The app has no such surface yet. The
-  Infobip and GetStream fallbacks declare Apache-2.0.
+  user-accessible licences/notices surface before release. The notices themselves are recorded
+  in `docs/legal/THIRD_PARTY_NOTICES.md`; the app has no such surface yet. The Infobip and
+  GetStream fallbacks declare Apache-2.0.
 - The app must add `com.google.firebase:firebase-database-ktx` and disconnect from Realtime
   Database when the player leaves the room, so the 100-connection budget is not wasted.
 - Push-to-talk and "muted by default" must be demonstrably true at runtime; the Play Console
