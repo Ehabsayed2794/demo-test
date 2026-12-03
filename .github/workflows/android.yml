@@ -331,7 +331,10 @@ jobs:
   # KVM enabled for hardware acceleration.
   instrumented:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The 4-client suite plus the V1 voice device tests exceeded the old
+    # 35-minute cap on 2026-12-03 (job cancelled, no test failure). Give the
+    # emulator tier a realistic ceiling; a real failure still fails the job.
+    timeout-minutes: 60
     needs: build
     steps:
       - name: Checkout
