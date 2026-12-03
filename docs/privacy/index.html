@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — Estemshan (Made)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #222; }
+    h1 { font-size: 1.8rem; }
+    h2 { font-size: 1.2rem; margin-top: 2rem; }
+    .todo { background: #fff3cd; border-left: 4px solid #e0a800; padding: .6rem 1rem; }
+    code { background: #f4f4f4; padding: .1rem .3rem; }
+  </style>
+</head>
+<body>
+  <p class="todo"><strong>OWNER TODO before publishing:</strong> fill in the controller name,
+  contact email, and the final hosted URL. Then publish this page and put that URL in Play
+  Console and in the app. This is a draft, not legal advice.</p>
+
+  <h1>Privacy Policy</h1>
+  <p>Estemshan ("Made", the "app") is an estimation card game. This policy explains what data
+  the app handles.</p>
+
+  <h2>What we collect and why</h2>
+  <ul>
+    <li><strong>Account:</strong> a Firebase Auth user ID is created for every player.
+      Email/password sign-in is optional; anonymous sign-in is also available. We never store
+      your password — Firebase Auth handles it.</li>
+    <li><strong>Game data:</strong> rooms, room codes, ready flags, plays, match results,
+      statistics and rankings are stored in Cloud Firestore so multiplayer games can run.</li>
+    <li><strong>Voice:</strong> in casual rooms only (never Ranked), you may use optional
+      push-to-talk voice. Voice audio is transmitted directly between players in the same
+      room while you hold the talk control. We do not record, store, transcribe, or retain
+      voice audio, and we do not send it to a voice vendor.</li>
+    <li><strong>Voice signaling:</strong> connection metadata (SDP/ICE, which can include IP
+      addresses) is stored temporarily in Firebase Realtime Database under your user ID and
+      removed when you leave the room or the connection drops.</li>
+    <li><strong>Diagnostics:</strong> Crashlytics may collect crash logs and device diagnostics
+      in release/test builds to help fix crashes.</li>
+  </ul>
+
+  <h2>Who receives data</h2>
+  <p>Firebase services operated by Google (Authentication, Cloud Firestore, Realtime Database,
+  Functions and Crashlytics) process data on our behalf. Other players in the same room can
+  see your player ID and game state. We do not use advertising or analytics SDKs in this
+  version, and we do not sell personal data.</p>
+
+  <h2>Security and retention</h2>
+  <p>Data in transit is encrypted with TLS; voice media uses DTLS-SRTP. Game data is kept to
+  operate the game and statistics. Voice signaling is deleted on leave/disconnect. You can
+  request deletion of your account and associated game data using the in-app path below.</p>
+
+  <h2>Your choices and deletion</h2>
+  <p>Voice and microphone access are optional: you can play without granting microphone
+  permission. To delete your account, use <strong>Settings → Delete account</strong> in the app,
+  or visit our public deletion page: <code>OWNER: INSERT LIVE DELETION PAGE URL</code>.</p>
+
+  <h2>Children</h2>
+  <p>The app is not directed to children under 13. OWNER: confirm the final age rating and
+  children's-policy position before publishing.</p>
+
+  <h2>Contact</h2>
+  <p>OWNER: insert the developer/controller legal name and a working privacy contact email.</p>
+
+  <h2>العربية — ملخص</h2>
+  <p>التطبيق بيستخدم معرّف مستخدم موثّق، وبيخزن بيانات اللعب في Firestore. المحادثة الصوتية
+  اختيارية في الغرف العادية فقط، والصوت بيتنقل بين اللاعبين مباشرة من غير تسجيل أو تخزين أو
+  نسخ نصي. بيانات الاتصال بتتمسح عند الخروج من الغرفة. ممكن تشطب حسابك من الإعدادات أو من
+  صفحة الحذف العامة.</p>
+</body>
+</html>
