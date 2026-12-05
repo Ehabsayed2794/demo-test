@@ -90,6 +90,19 @@ android {
       // google_app_id resValue below) — value unchanged.
       "\"$firebaseAppId\"",
     )
+    // V1 voice signaling (ADR 0004). The database URL is a public identifier,
+    // like the API key — never a secret. Region-specific and fixed after
+    // creation: europe-west1 was chosen because Realtime Database supports
+    // only us-central1, europe-west1 and asia-southeast1.
+    buildConfigField(
+      "String",
+      "FIREBASE_DATABASE_URL",
+      "\"${firebaseValue(
+        "firebase.databaseUrl",
+        "FIREBASE_DATABASE_URL",
+        "https://made---estimation-card-game-default-rtdb.europe-west1.firebasedatabase.app",
+      )}\"",
+    )
   }
 
   // S4: release signing. The keystore and its credentials are NEVER
@@ -204,6 +217,8 @@ dependencies {
   implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
   implementation("com.google.firebase:firebase-auth-ktx")
   implementation("com.google.firebase:firebase-firestore-ktx")
+  // V1 voice signaling (ADR 0004). FirebaseModule owns the emulator wiring.
+  implementation("com.google.firebase:firebase-database-ktx")
   // S61: the timeout resolver's callable. FirebaseModule wires its emulator
   // alongside the other two; declared here as well as :services because
   // implementation-scoped deps are not transitive.

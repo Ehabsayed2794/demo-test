@@ -1,5 +1,9 @@
 package com.estemshan.game.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -29,6 +34,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.core.content.ContextCompat
 import com.estemshan.engine.GameType
 import com.estemshan.engine.MatchMode
 import com.estemshan.engine.ScoringMode
@@ -49,9 +55,11 @@ import com.estemshan.game.ui.quickmatch.QUICKMATCH_GRAPH
 import com.estemshan.game.ui.quickmatch.QuickMatchViewModel
 import com.estemshan.game.ui.quickmatch.quickMatchGraph
 import com.estemshan.game.ui.room.RoomScreen
+import com.estemshan.game.ui.room.RoomVoiceViewModel
 import com.estemshan.game.ui.room.RoomViewModel
 import com.estemshan.game.ui.settings.DeleteAccountRoute
 import com.estemshan.game.ui.settings.SettingsRoute
+import com.estemshan.game.ui.settings.ThirdPartyNoticesRoute
 import com.estemshan.game.ui.sound.LocalSfx
 import com.estemshan.game.ui.sound.ProvideSoundManager
 import com.estemshan.game.ui.splash.SplashScreen
@@ -184,6 +192,27 @@ fun EstemshanNav() {
         val roomVm: RoomViewModel = viewModel()
         val roomState by roomVm.state.collectAsStateWithLifecycle()
         val uid = (authState as? AuthUiState.SignedIn)?.uid
+        // V1 voice (ADR 0004): the room owns one push-to-talk mesh. The
+        // microphone is never touched until the player has granted it.
+        val context = LocalContext.current
+        val voiceVm: RoomVoiceViewModel = viewModel(factory = RoomVoiceViewModel.factory(context))
+        val voiceState by voiceVm.state.collectAsStateWithLifecycle()
+        val micGranted = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val requestMic = rememberLauncherForActivityResult(
+          ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+          if (granted) {
+            val code = roomCode
+            val me = uid
+            val players = roomState.room?.players
+            if (code != null && me != null && players != null) voiceVm.start(code, me, players)
+          } else {
+            voiceVm.permissionDenied()
+          }
+        }
         // S27: tap sound on the ready toggle (the room's start).
         val sfx = LocalSfx.current
         // The room's code arrives as a nav arg, so this is the one place that
@@ -205,6 +234,14 @@ fun EstemshanNav() {
             popUpTo(Routes.ROOM_PATH) { inclusive = true }
           }
         }
+        LaunchedEffect(roomCode, uid, roomState.room?.players, micGranted) {
+          val code = roomCode
+          val me = uid
+          val players = roomState.room?.players
+          if (code == null || me == null || players == null) return@LaunchedEffect
+          if (!micGranted) voiceVm.permissionNeeded()
+          else voiceVm.start(code, me, players)
+        }
         EstemshanTheme {
           RoomScreen(
             state = roomState,
@@ -213,9 +250,13 @@ fun EstemshanNav() {
             // S27: the ready toggle IS the room's start — the primary tap.
             onToggleReady = { sfx.tapped(); uid?.let { roomVm.toggleReady(it) } },
             onLeave = {
+              voiceVm.close()
               uid?.let { roomVm.leave(it) }
               nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
             },
+            voiceState = voiceState,
+            onVoicePermission = { requestMic.launch(Manifest.permission.RECORD_AUDIO) },
+            onPushToTalk = voiceVm::setPushToTalk,
           )
         }
       }
@@ -322,7 +363,11 @@ fun EstemshanNav() {
             nav.navigate(Routes.LOGIN) { popUpTo(Routes.SETTINGS) { inclusive = true } }
           },
           onDeleteAccount = { nav.navigate(Routes.DELETE_ACCOUNT) },
+          onNotices = { nav.navigate(Routes.THIRD_PARTY_NOTICES) },
         )
+      }
+      composable(Routes.THIRD_PARTY_NOTICES) {
+        ThirdPartyNoticesRoute(onBack = { nav.popBackStack() })
       }
       composable(Routes.DELETE_ACCOUNT) {
         DeleteAccountRoute(

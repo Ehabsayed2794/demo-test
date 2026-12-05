@@ -4,11 +4,13 @@ import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,6 +48,11 @@ object EmulatorSuite {
    */
   const val FUNCTIONS_PORT = 5001
 
+  /** V1 voice signaling. The namespace is the emulator's default one because
+   *  that is where firebase-tools loads database.rules.json. */
+  const val DATABASE_PORT = 9000
+  const val DATABASE_NAMESPACE = "demo-test-ci-default-rtdb"
+
   /**
    * The emulator ignores the project id for routing, but the REST clear
    * endpoint is keyed on it, so it has to be stable across the run.
@@ -77,6 +84,7 @@ object EmulatorSuite {
     .setApplicationId("1:000000000000:android:0000000000000000000000")
     .setApiKey(EMULATOR_API_KEY)
     .setProjectId(PROJECT_ID)
+    .setDatabaseUrl("http://$HOST:$DATABASE_PORT?ns=$DATABASE_NAMESPACE")
     .build()
 
   /** Distinct app names per client per test — initializeApp throws on a
@@ -90,6 +98,8 @@ object EmulatorSuite {
     /** S61: the Functions endpoint for the same app — the timeout resolver
      *  is called from the seat's own auth context, exactly as :app calls it. */
     val functions: FirebaseFunctions,
+    /** V1 voice signaling: this client's own Realtime Database instance. */
+    val database: FirebaseDatabase,
   )
 
   suspend fun client(context: Context, tag: String): ClientFirebase {
@@ -99,8 +109,10 @@ object EmulatorSuite {
     val auth = FirebaseAuth.getInstance(app).apply { useEmulator(HOST, AUTH_PORT) }
     val db = FirebaseFirestore.getInstance(app).apply { useEmulator(HOST, FIRESTORE_PORT) }
     val functions = FirebaseFunctions.getInstance(app).apply { useEmulator(HOST, FUNCTIONS_PORT) }
-    val uid = auth.signInAnonymously().await().user!!.uid
-    return ClientFirebase(db, uid, functions)
+    val database = FirebaseDatabase.getInstance(app).apply { useEmulator(HOST, DATABASE_PORT) }
+    // A missing or slow emulator must fail the test, not hang it forever.
+    val uid = withTimeout(10_000) { auth.signInAnonymously().await().user!!.uid }
+    return ClientFirebase(db, uid, functions, database)
   }
 
   /**

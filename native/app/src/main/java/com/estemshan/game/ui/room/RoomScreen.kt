@@ -1,5 +1,8 @@
 package com.estemshan.game.ui.room
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -55,6 +59,9 @@ fun RoomScreen(
   onRefresh: () -> Unit,
   onToggleReady: () -> Unit,
   onLeave: () -> Unit,
+  voiceState: RoomVoiceUiState = RoomVoiceUiState.Idle,
+  onVoicePermission: () -> Unit = {},
+  onPushToTalk: (Boolean) -> Unit = {},
 ) {
   val room = state.room
 
@@ -118,6 +125,13 @@ fun RoomScreen(
           isReady = room.isReady(player),
           isHost = room.creator == player,
           isYou = uid != null && uid == player,
+        )
+      }
+      item {
+        VoiceControl(
+          state = voiceState,
+          onRequestPermission = onVoicePermission,
+          onPushToTalk = onPushToTalk,
         )
       }
       item { Spacer(Modifier.height(4.dp)) }
@@ -257,6 +271,77 @@ private fun SectionLabel(text: String) {
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.fillMaxWidth(),
   )
+}
+
+/**
+ * V1 voice in a casual room only. The microphone is closed until the player
+ * holds the control; "unavailable" is an honest state, never a crash or a
+ * permission prompt loop.
+ */
+@Composable
+private fun VoiceControl(
+  state: RoomVoiceUiState,
+  onRequestPermission: () -> Unit,
+  onPushToTalk: (Boolean) -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        stringResource(R.string.room_voice_title),
+        style = MaterialTheme.typography.titleMedium,
+      )
+      when (state) {
+        RoomVoiceUiState.Idle ->
+          Text(stringResource(R.string.room_voice_starting), style = MaterialTheme.typography.bodyMedium)
+        RoomVoiceUiState.Ready -> {
+          Text(
+            stringResource(R.string.room_voice_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Button(
+            onClick = {},
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 56.dp)
+              .pointerInput(Unit) {
+                awaitEachGesture {
+                  awaitFirstDown()
+                  onPushToTalk(true)
+                  try {
+                    waitForUpOrCancellation()
+                  } finally {
+                    onPushToTalk(false)
+                  }
+                }
+              },
+          ) { Text(stringResource(R.string.room_voice_ptt)) }
+        }
+        RoomVoiceUiState.PermissionNeeded -> Button(onClick = onRequestPermission) {
+          Text(stringResource(R.string.room_voice_allow))
+        }
+        RoomVoiceUiState.Unavailable ->
+          Text(
+            stringResource(R.string.room_voice_unavailable),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        is RoomVoiceUiState.Failed ->
+          Text(
+            stringResource(R.string.room_voice_failed, state.message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+          )
+      }
+    }
+  }
 }
 
 // ── Previews: one per state the screen can hold ────────────────────────────

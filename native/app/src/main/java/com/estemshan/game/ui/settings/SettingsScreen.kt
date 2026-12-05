@@ -1,5 +1,7 @@
 package com.estemshan.game.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +30,14 @@ import com.estemshan.game.BuildConfig
 import com.estemshan.game.R
 import com.estemshan.game.ui.theme.EstemshanTheme
 
+/** The public web resource Play requires alongside the in-app deletion path. */
+private const val ACCOUNT_DELETION_WEB_URL =
+  "https://ehabsayed2794.github.io/demo-test/account-deletion/"
+
+/** Published with the deletion page from main/docs via GitHub Pages. */
+private const val PRIVACY_POLICY_WEB_URL =
+  "https://ehabsayed2794.github.io/demo-test/privacy/"
+
 /**
  * Minimal settings (spec 01): account, sound, logout, delete account.
  * Stateless except for the injected VM — every row shows real state. The
@@ -39,6 +50,7 @@ fun SettingsRoute(
   versionName: String = BuildConfig.VERSION_NAME,
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
+  onNotices: () -> Unit,
 ) {
   val context = LocalContext.current
   val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(context))
@@ -50,6 +62,7 @@ fun SettingsRoute(
     onSoundChange = vm::setSoundEnabled,
     onSignOut = onSignOut,
     onDeleteAccount = onDeleteAccount,
+    onNotices = onNotices,
   )
 }
 
@@ -61,7 +74,9 @@ fun SettingsScreen(
   onSoundChange: (Boolean) -> Unit,
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
+  onNotices: () -> Unit,
 ) {
+  val context = LocalContext.current
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -112,6 +127,27 @@ fun SettingsScreen(
       onClick = onDeleteAccount,
       modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(stringResource(R.string.settings_delete_account)) }
+
+    TextButton(
+      onClick = {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_DELETION_WEB_URL)))
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_delete_account_web)) }
+
+    // Play policy: the privacy policy must also be reachable inside the app.
+    TextButton(
+      onClick = {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_WEB_URL)))
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_privacy)) }
+
+    // R21: legal notices for the bundled WebRTC binary (BSD-3 + MIT).
+    TextButton(
+      onClick = onNotices,
+      modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.settings_notices)) }
   }
 }
 
@@ -129,6 +165,7 @@ private fun SettingsPreview() {
       onSoundChange = {},
       onSignOut = {},
       onDeleteAccount = {},
+      onNotices = {},
     )
   }
 }

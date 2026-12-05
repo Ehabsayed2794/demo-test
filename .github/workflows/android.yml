@@ -390,15 +390,17 @@ jobs:
         # resolve anything else.
         run: npm --prefix native/functions ci
 
-      - name: Start the Firestore + Auth + Functions emulators on the host
+      - name: Start the Firestore + Auth + Functions + Database emulators on the host
         # Auth is not optional: firestore.rules requires request.auth != null
         # on every match write, so the suite signs four real anonymous users
         # in against it. Functions is not optional either now: S61's
         # TimeoutEmulatorTest calls resolveDecisionTimeout against it, and
         # the resolver reads and writes the match document in Firestore, so
-        # all three must be up together. Ports are firebase.json's (firestore
-        # 8080, auth 9099, functions 5001); the Android emulator reaches them
-        # via 10.0.2.2, the host loopback as seen from inside the guest.
+        # all three must be up together. Realtime Database (9000) is required
+        # by the V1 voice device tests: FirebaseDatabase.useEmulator points
+        # there and a publish await blocks forever if nothing is listening.
+        # Ports are firebase.json's; the Android emulator reaches them via
+        # 10.0.2.2, the host loopback as seen from inside the guest.
         #
         # NOTE ON FUNCTIONS READINESS: the port probe below only proves the
         # HTTP port is accepting. firebase-tools answers on 5001 BEFORE it
@@ -414,13 +416,13 @@ jobs:
         # "permission-denied" with a line number, never which clause threw.
         run: |
           set -euo pipefail
-          npx firebase emulators:start --project demo-test-ci --only firestore,auth,functions \
+          npx firebase emulators:start --project demo-test-ci --only firestore,auth,functions,database \
             > "$RUNNER_TEMP/emulators.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/emulators.pid"
           # Readiness probe — a bounded wait on a real condition (the ports
           # accepting connections), not a fixed sleep: the suite is only
           # started once every emulator actually answers.
-          for port in 8080 9099 5001; do
+          for port in 8080 9099 5001 9000; do
             for i in $(seq 1 180); do
               code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)
               if [ "$code" != "000" ]; then
@@ -435,6 +437,9 @@ jobs:
           done
 
       - name: Run the 4-client suite in the emulator
+        # Bound the Gradle step so a blocking await fails the job instead of
+        # consuming the whole 35-minute job cap (the failure we saw on 2026-12-03).
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           # API 36 to match compileSdk/targetSdk; google_apis so Play
@@ -598,24 +603,25 @@ jobs:
         # refuses to resolve anything else.
         run: npm --prefix native/functions ci
 
-      - name: Start the Functions + Auth + Firestore emulators
+      - name: Start the Functions + Auth + Firestore + Database emulators
         # Auth is required: CallableAuth rejects a request with no signed-in
         # user, so the "authenticated" half of the smoke test needs a real
         # anonymous session against the Auth emulator. Firestore is required for
         # the same reason it is in the instrumented job: jsNodeTest carries
         # SettlementLedgerEmulatorTest, the only test anywhere that runs the
         # settlement/ledger Admin-SDK write path against a real Firestore, and it
-        # skips itself unless FIRESTORE_EMULATOR_HOST points at one. Ports are
-        # firebase.json's (functions 5001, auth 9099, firestore 8080).
+        # skips itself unless FIRESTORE_EMULATOR_HOST points at one. Database is
+        # started too so this job uses the same firebase.json emulator set as
+        # the instrumented job; no test here writes voice signaling.
         run: |
           set -euo pipefail
-          npx firebase emulators:start --project demo-test-ci --only functions,auth,firestore \
+          npx firebase emulators:start --project demo-test-ci --only functions,auth,firestore,database \
             > "$RUNNER_TEMP/emulators.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/emulators.pid"
           # Readiness probe — a bounded wait on a real condition (the ports
           # accepting connections), not a fixed sleep, mirroring the
           # instrumented job's own probe.
-          for port in 5001 9099 8080; do
+          for port in 5001 9099 8080 9000; do
             for i in $(seq 1 240); do
               code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)
               if [ "$code" != "000" ]; then
