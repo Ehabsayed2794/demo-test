@@ -9,30 +9,22 @@
 **Date:** 2026-12-03 (reviewed after an independent checklist critique) ·
 **Branch:** `docs/v1-scope-reconciliation`
 
-## 0. Two blockers before you submit the form
+## 0. Hosting of the two public pages — DONE 2026-12-05
 
-**Owner decision 2026-12-03:** publish both pages with **GitHub Pages**, source `main` /
-`docs`. Stable URLs:
+**Owner decision:** publish both pages with **GitHub Pages**, source `main` / `docs`. The
+owner enabled it in the repository settings; GitHub showed "currently being built from the
+`/docs` folder in the `main` branch", and on 2026-12-05 both URLs returned **HTTP 200** with
+the expected content. (The unauthenticated Pages API endpoint still returns 404, but the
+site itself is live — verify with the URLs, not that API.)
+
+Stable URLs:
 
 - Deletion: `https://ehabsayed2794.github.io/demo-test/account-deletion/`
 - Privacy: `https://ehabsayed2794.github.io/demo-test/privacy/`
 
-**Prerequisite — not done by the assistant:** on 2026-12-03 both URLs returned **HTTP 404**,
-GitHub's Pages API returned 404 (`has_pages: false`), and neither page exists on `main` yet
-(`docs/account-deletion/index.html` from `247de69` and `docs/privacy/index.html` from
-`99defa4` are both only on this branch). The owner must **merge this branch into `main` first**,
-then enable Pages; otherwise `main/docs` will still serve 404. Vercel is deliberately not
-used: it is the retiring web version and its URL can disappear.
-
-Steps for the owner:
-
-1. Merge `docs/v1-scope-reconciliation` into `main` (including the privacy page and the
-   in-app privacy link).
-2. GitHub → repository → **Settings → Pages** → Build and deployment → Source:
-   **Deploy from a branch** → Branch `main`, folder `/docs` → Save.
-3. Wait a few minutes, then open both URLs above. They must return HTTP 200.
-4. Fill the owner TODOs in `docs/privacy/index.html` (controller name, contact email,
-   children's position) before treating the page as final.
+**Remaining on this page:** fill the owner TODOs in `docs/privacy/index.html` (controller
+name, contact email, children's position) before treating the privacy policy as final. Vercel
+is deliberately not used: it is the retiring web version and its URL can disappear.
 
 The whole `docs/` folder becomes public; that is acceptable because the repository is already
 public. If internal documents must not be published, move the two pages to `docs/site/` and
@@ -76,7 +68,7 @@ distinction between **service providers** (Google/Firebase processing on our beh
 
 ## 3. Steps in Play Console (do them yourself)
 
-1. Fix §0 first: publish the deletion page and the privacy policy, then copy their live URLs.
+1. §0 is done: copy the live URLs from there (do not type an old 404 URL).
 2. Open **Play Console → the app → Policy and programs → Data safety**.
 3. For each category above, choose **Collected / Not collected** and **Shared / Not shared**,
    then pick the purpose from the dropdown (or "Other" with our wording).
@@ -91,7 +83,7 @@ distinction between **service providers** (Google/Firebase processing on our beh
 
 ## 4. Owner confirmation before publishing
 
-- [ ] Deletion page is live and returns HTTP 200; `SettingsScreen.kt` uses that URL.
+- [x] Deletion page is live and returns HTTP 200; `SettingsScreen.kt` uses that URL.
 - [ ] Privacy policy is live at a stable public URL and linked in Play Console.
 - [ ] The account-deletion callable really removes the Auth identity and game data.
 - [ ] I checked the exact Play Console wording for Audio, IP address and player visibility.
