@@ -26,16 +26,30 @@ class RoomVoiceViewModel(
 
   private var session: VoiceRoomSession? = null
   private var currentKey: Pair<String, List<String>>? = null
+  private var micPermanentlyDenied = false
 
   fun permissionNeeded() {
-    if (session == null) _state.value = RoomVoiceUiState.PermissionNeeded
+    // A permanent denial must not be re-offered on every recomposition.
+    if (session == null && !micPermanentlyDenied) {
+      _state.value = RoomVoiceUiState.PermissionNeeded
+    }
   }
 
-  fun permissionDenied() {
+  /**
+   * @param permanent true when the player denied and Android says we should
+   *   not ask again — the control is hidden until the player changes the
+   *   permission in system settings.
+   */
+  fun permissionDenied(permanent: Boolean = false) {
+    if (permanent) micPermanentlyDenied = true
     if (session == null) _state.value = RoomVoiceUiState.Unavailable
   }
 
   fun start(roomCode: String, selfUid: String, players: List<String>) {
+    if (micPermanentlyDenied) {
+      _state.value = RoomVoiceUiState.Unavailable
+      return
+    }
     val key = roomCode to players
     if (session != null && currentKey == key) return
     if (session != null) close()

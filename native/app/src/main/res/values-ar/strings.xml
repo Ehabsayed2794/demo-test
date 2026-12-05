@@ -232,6 +232,9 @@
   <string name="room_voice_hint">اضغط مطولاً للتكلم. المايك مقفول افتراضياً.</string>
   <string name="room_voice_ptt">اضغط مطولاً للتكلم</string>
   <string name="room_voice_allow">السماح بالمايكروفون</string>
+  <string name="room_voice_rationale_title">ليه المايكروفون؟</string>
+  <string name="room_voice_rationale_body">المحادثة الصوتية اختيارية وبتشتغل في الغرف العادية فقط. المايكروفون بيفتح بس أثناء ضغطك على زرار الكلام، ومفيش أي تسجيل أو تخزين.</string>
+  <string name="room_voice_rationale_cancel">مش دلوقتي</string>
   <string name="room_voice_unavailable">الصوت غير متاح دلوقتي</string>
   <string name="room_voice_failed">الصوت غير متاح: %1$s</string>
 
