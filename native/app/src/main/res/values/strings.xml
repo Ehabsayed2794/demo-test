@@ -337,6 +337,9 @@
   <string name="room_voice_hint">Hold to talk. Muted by default.</string>
   <string name="room_voice_ptt">Hold to talk</string>
   <string name="room_voice_allow">Allow microphone</string>
+  <string name="room_voice_rationale_title">Why the microphone?</string>
+  <string name="room_voice_rationale_body">Voice chat is optional and only works in casual rooms. The microphone is open only while you hold the talk button. Nothing is recorded or stored.</string>
+  <string name="room_voice_rationale_cancel">Not now</string>
   <string name="room_voice_unavailable">Voice unavailable now</string>
   <string name="room_voice_failed">Voice unavailable: %1$s</string>
 

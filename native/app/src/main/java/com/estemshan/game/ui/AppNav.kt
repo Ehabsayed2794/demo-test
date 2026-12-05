@@ -1,6 +1,8 @@
 package com.estemshan.game.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,10 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +38,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.estemshan.engine.GameType
 import com.estemshan.engine.MatchMode
@@ -195,6 +200,8 @@ fun EstemshanNav() {
         // V1 voice (ADR 0004): the room owns one push-to-talk mesh. The
         // microphone is never touched until the player has granted it.
         val context = LocalContext.current
+        val activity = context.findActivity()
+        val showMicRationale = remember { mutableStateOf(false) }
         val voiceVm: RoomVoiceViewModel = viewModel(factory = RoomVoiceViewModel.factory(context))
         val voiceState by voiceVm.state.collectAsStateWithLifecycle()
         val micGranted = ContextCompat.checkSelfPermission(
@@ -210,7 +217,14 @@ fun EstemshanNav() {
             val players = roomState.room?.players
             if (code != null && me != null && players != null) voiceVm.start(code, me, players)
           } else {
-            voiceVm.permissionDenied()
+            // Denied with "don't ask again" => stop offering the control.
+            val permanent = activity?.let {
+              !ActivityCompat.shouldShowRequestPermissionRationale(
+                it,
+                Manifest.permission.RECORD_AUDIO,
+              )
+            } ?: false
+            voiceVm.permissionDenied(permanent)
           }
         }
         // S27: tap sound on the ready toggle (the room's start).
@@ -255,9 +269,44 @@ fun EstemshanNav() {
               nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
             },
             voiceState = voiceState,
-            onVoicePermission = { requestMic.launch(Manifest.permission.RECORD_AUDIO) },
+            onVoicePermission = {
+              if (
+                activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                  activity,
+                  Manifest.permission.RECORD_AUDIO,
+                )
+              ) {
+                showMicRationale.value = true
+              } else {
+                requestMic.launch(Manifest.permission.RECORD_AUDIO)
+              }
+            },
             onPushToTalk = voiceVm::setPushToTalk,
           )
+          if (showMicRationale.value) {
+            AlertDialog(
+              onDismissRequest = { showMicRationale.value = false },
+              title = { Text(stringResource(R.string.room_voice_rationale_title)) },
+              text = { Text(stringResource(R.string.room_voice_rationale_body)) },
+              confirmButton = {
+                TextButton(
+                  onClick = {
+                    showMicRationale.value = false
+                    requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                  },
+                ) { Text(stringResource(R.string.room_voice_allow)) }
+              },
+              dismissButton = {
+                TextButton(
+                  onClick = {
+                    showMicRationale.value = false
+                    voiceVm.permissionDenied()
+                  },
+                ) { Text(stringResource(R.string.room_voice_rationale_cancel)) }
+              },
+            )
+          }
         }
       }
       composable(Routes.CHOOSE_LEVEL) {
@@ -435,3 +484,10 @@ private fun LoginScreen(  state: AuthUiState,
 
 /** The nav-arg key [Routes.ROOM_PATH] declares; the lobby passes the code here. */
 private const val ROOM_CODE_KEY = "roomCode"
+
+/** Compose's LocalContext is a wrapper; permission rationale needs the Activity. */
+private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}

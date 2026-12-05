@@ -10,13 +10,22 @@ package com.estemshan.functions
  * Exactly-once: a claim document keyed by the verified uid is read before
  * anything is deleted. A retry replays the recorded outcome without another
  * delete; every individual deletion is itself idempotent, so a crash between
- * the Firestore deletes and the claim write cannot double-charge anything.
+ * the deletes and the claim write cannot double-charge anything.
  *
- * Scope: ONLY the caller's own top-level account documents plus the caller's
- * Auth identity. No room, match, match subcollection, audit ledger or other
- * player's document is ever deleted — those belong to other players or are
- * append-only evidence. The web-resource URL is an owner follow-up; this code
- * never invents one.
+ * Scope: ONLY the caller's own top-level account documents, the caller's own
+ * voice signaling peer nodes (`voice/{roomId}/peers/{uid}` in Realtime
+ * Database, ADR 0004) and the caller's Auth identity. No room, match, match
+ * subcollection, audit ledger, voice room root or other player's document or
+ * node is ever deleted — those belong to other players or are append-only
+ * evidence. The web-resource URL is an owner follow-up; this code never
+ * invents one.
+ *
+ * Deletion order is deliberate: Firestore own-documents, then voice
+ * signaling, then the Auth identity, then the claim. The Auth identity is
+ * deleted last because deleting it makes the callable unreachable for a
+ * retry; a failure in any earlier step leaves the identity intact and throws
+ * [AuthorityError] (fail closed) with the claim unwritten, so a retry can
+ * finish the job.
  */
 object AccountDeletion {
 
@@ -32,6 +41,13 @@ object AccountDeletion {
     suspend fun readClaim(uid: String): Map<String, Any?>?
     /** Deletes exactly the caller-owned documents; returns their collection names. */
     suspend fun deleteOwnDocuments(uid: String): List<String>
+    /**
+     * Removes ONLY [uid]'s voice signaling peer nodes
+     * (`voice/{roomId}/peers/{uid}`) across every voice room; returns how
+     * many nodes were actually removed. Idempotent: a second call removes
+     * nothing and returns 0. Never removes a room root or another uid's node.
+     */
+    suspend fun deleteVoiceSignals(uid: String): Int
     /** True when an identity existed and was deleted; false when already absent. */
     suspend fun deleteAuthIdentity(uid: String): Boolean
     suspend fun writeClaim(uid: String, record: Map<String, Any?>)
@@ -70,15 +86,19 @@ object AccountDeletion {
       )
     }
 
-    // Firestore first: the Auth identity is deleted last, because deleting it
-    // makes this callable unreachable for any retry.
+    // Firestore first, then voice signaling, then the Auth identity: deleting
+    // the identity makes this callable unreachable for any retry, so every
+    // other deletion (and the claim below) must already be done. A throw from
+    // any step leaves the identity intact and the claim unwritten.
     val removed = db.deleteOwnDocuments(uid)
+    val voiceSignalsRemoved = db.deleteVoiceSignals(uid)
     val authDeleted = db.deleteAuthIdentity(uid)
     db.writeClaim(
       uid,
       linkedMapOf(
         "schemaVersion" to 1,
         "removed" to removed.size,
+        "voiceSignalsRemoved" to voiceSignalsRemoved,
         "authDeleted" to authDeleted,
       ),
     )
