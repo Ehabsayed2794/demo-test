@@ -22,9 +22,11 @@ Stable URLs:
 - Deletion: `https://ehabsayed2794.github.io/demo-test/account-deletion/`
 - Privacy: `https://ehabsayed2794.github.io/demo-test/privacy/`
 
-**Remaining on this page:** fill the owner TODOs in `docs/privacy/index.html` (controller
-name, contact email, children's position) before treating the privacy policy as final. Vercel
-is deliberately not used: it is the retiring web version and its URL can disappear.
+The privacy page content is finalised: controller **Ehab Sayed**, privacy contact
+`ehab.madegame@gmail.com`, and "not directed to children under 13"; the draft banner and all
+remaining owner TODOs were removed. If the eventual Play Console *Developer name* differs,
+update those two lines and re-push before publishing. Vercel is deliberately not used: it is
+the retiring web version and its URL can disappear.
 
 The whole `docs/` folder becomes public; that is acceptable because the repository is already
 public. If internal documents must not be published, move the two pages to `docs/site/` and
