@@ -1,6 +1,5 @@
 package com.estemshan.game.ui.settings
 
-import com.estemshan.game.ui.profile.avatarLetters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,17 +34,7 @@ class SettingsViewModelTest {
     assertEquals(false, vm2.soundEnabled.value)
   }
 
-  @Test
-  fun avatarUsesFirstTwoAlphanumerics() {
-    assertEquals("AB", avatarLetters("abc123"))
-    assertEquals("12", avatarLetters("12"))
-    assertEquals("AA", avatarLetters("a"))
-    assertEquals("E?", avatarLetters("!!!"))
-  }
-
-  @Test
-  fun shortUidTruncatesLongIds() {
-    assertEquals("abc123", shortUid("abc123"))
-    assertEquals("abc123…c789", shortUid("abc123xxxc789"))
-  }
+  // Avatar-initials and label/uid display-contract tests live in
+  // ProfileScreenTest / SettingsScreenTest; the truncated-uid helper they
+  // used to cover was removed when the account row switched to the label.
 }

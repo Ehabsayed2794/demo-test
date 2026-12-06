@@ -90,6 +90,16 @@ android {
       // google_app_id resValue below) — value unchanged.
       "\"$firebaseAppId\"",
     )
+    // Q5 (owner 2026-12-06): the Web OAuth client id Google sign-in needs.
+    // Empty by default: the UI disables the button until the owner supplies
+    // firebase.webClientId / FIREBASE_WEB_CLIENT_ID and registers the SHA-1
+    // fingerprints. No google-services.json and no google-services plugin —
+    // Firebase options remain manually configured in FirebaseModule.
+    buildConfigField(
+      "String",
+      "FIREBASE_WEB_CLIENT_ID",
+      "\"${firebaseValue("firebase.webClientId", "FIREBASE_WEB_CLIENT_ID", "")}\"",
+    )
     // V1 voice signaling (ADR 0004). The database URL is a public identifier,
     // like the API key — never a secret. Region-specific and fixed after
     // creation: europe-west1 was chosen because Realtime Database supports
@@ -216,6 +226,12 @@ dependencies {
   // Firebase (BOM-managed). No google-services plugin: options are manual.
   implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
   implementation("com.google.firebase:firebase-auth-ktx")
+  // Q5 (owner 2026-12-06): Credential Manager Google sign-in. Versions are
+  // the ones available offline in this build environment; the Web client id
+  // is injected as a BuildConfig field above, not read from a config file.
+  implementation("androidx.credentials:credentials:1.2.0-rc01")
+  implementation("androidx.credentials:credentials-play-services-auth:1.2.0-rc01")
+  implementation("com.google.android.libraries.identity.googleid:googleid:1.1.0")
   implementation("com.google.firebase:firebase-firestore-ktx")
   // V1 voice signaling (ADR 0004). FirebaseModule owns the emulator wiring.
   implementation("com.google.firebase:firebase-database-ktx")

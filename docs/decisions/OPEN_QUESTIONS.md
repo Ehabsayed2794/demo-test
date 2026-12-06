@@ -111,6 +111,13 @@ Egyptian Arabic; priority P1 blocks Stage 1 design, P2 blocks a later phase.
 | T8 | Hibernation/duration billing for a shared host | GB-s per match |
 | T9 | Current Play account-deletion policy | policy citation |
 
+> **POINTER, 2026-12-06 (owner ruling).** T7 is CLOSED: anonymous→registered
+> linking is **UNSUPPORTED in V1**. Registering a guest (email sign-up or
+> Google sign-in) creates a **new uid**; guest progress is not carried over.
+> V1 must not call `linkWithCredential` or fork the guest uid. Recorded in
+> `docs/implementation/Stage0_O06_PreLaunch_Checklist.md` item 12; no code
+> implements linking.
+
 > **POINTER NOTE (2026-10-31 — T5's local half is done; the row above is left verbatim).** On the
 > local runtime `db.batch()` is a SQL transaction: a trigger abort or duplicate PK at k = 0…4
 > leaves **0 partial rows**; 100 bound parameters and 100,000-byte SQL are **enforced**, and the

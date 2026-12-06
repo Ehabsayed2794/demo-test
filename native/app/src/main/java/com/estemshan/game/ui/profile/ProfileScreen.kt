@@ -27,7 +27,13 @@ import com.estemshan.game.ui.theme.EstemshanTheme
  * with the season service — no invented numbers here.
  */
 @Composable
-fun ProfileScreen(uid: String) {
+fun ProfileScreen(uid: String, label: String) {
+  // V1 (ruling 10, 2026-12-01): name + avatar DISPLAY only — no editing UI.
+  // Both the name text and the avatar initials come from the display label,
+  // never from the uid; [uid] is only used to recognise (and suppress) the
+  // last-resort uid fallback inside [profileDisplayLabel]. Guest sessions
+  // (owner decision 2026-12-06) show the guest placeholder instead.
+  val displayLabel = profileDisplayLabel(label, uid, stringResource(R.string.guest_name))
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -48,13 +54,13 @@ fun ProfileScreen(uid: String) {
         ) {
           Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             Text(
-              avatarLetters(uid),
+              avatarLetters(displayLabel),
               style = MaterialTheme.typography.headlineMedium,
               color = MaterialTheme.colorScheme.onPrimary,
             )
           }
         }
-        Text(uid, style = MaterialTheme.typography.labelLarge)
+        Text(displayLabel, style = MaterialTheme.typography.labelLarge)
         Text(stringResource(R.string.profile_signed_in), style = MaterialTheme.typography.bodyMedium)
       }
     }
@@ -62,8 +68,29 @@ fun ProfileScreen(uid: String) {
   }
 }
 
-fun avatarLetters(uid: String): String {
-  val alnum = uid.filter { it.isLetterOrDigit() }
+/**
+ * The name shown on identity surfaces: the trimmed human-readable [label]
+ * when it is a real name, otherwise [guestName] (owner decision
+ * 2026-12-06: guest/anonymous sessions display "Guest" / "ضيف"; the
+ * composable passes the locale-correct `R.string.guest_name` so this
+ * helper stays pure and JVM-testable). A label that is only the
+ * last-resort uid fallback — i.e. it equals [uid] — or that is blank is
+ * never presented as a name, and the uid is never returned either.
+ */
+fun profileDisplayLabel(label: String, uid: String, guestName: String): String {
+  val trimmed = label.trim()
+  return if (trimmed.isEmpty() || trimmed == uid) guestName else trimmed
+}
+
+/**
+ * Avatar initials derived from the display [label] (already resolved
+ * through [profileDisplayLabel] by the composable): the first two
+ * alphanumeric characters, uppercased; a single character is doubled;
+ * blank/short labels with no alphanumeric characters fall back to "E?".
+ * The uid is never passed in here, so initials can never be uid-derived.
+ */
+fun avatarLetters(label: String): String {
+  val alnum = label.filter { it.isLetterOrDigit() }
   return when {
     alnum.length >= 2 -> "${alnum[0]}${alnum[1]}".uppercase()
     alnum.length == 1 -> "${alnum[0]}${alnum[0]}".uppercase()
@@ -74,5 +101,5 @@ fun avatarLetters(uid: String): String {
 @Preview(showBackground = true, backgroundColor = 0xFF0D0A07)
 @Composable
 private fun ProfilePreview() {
-  EstemshanTheme { ProfileScreen(uid = "abc123def456") }
+  EstemshanTheme { ProfileScreen(uid = "abc123def456", label = "Sara") }
 }

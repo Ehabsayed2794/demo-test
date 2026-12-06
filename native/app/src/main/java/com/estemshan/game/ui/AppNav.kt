@@ -69,15 +69,14 @@ import com.estemshan.game.ui.sound.LocalSfx
 import com.estemshan.game.ui.sound.ProvideSoundManager
 import com.estemshan.game.ui.splash.SplashScreen
 import com.estemshan.game.ui.splash.SplashViewModel
-import com.estemshan.game.ui.standings.FinalStandingsScreen
-import com.estemshan.game.ui.standings.buildStandings
 import com.estemshan.game.ui.theme.EstemshanTheme
 
 /**
  * App shell: Splash gate → Login → Lobby → Room → Profile / Settings. The
  * remaining spec-01 routes (Bidding, Table) land here as their
- * screens are built; Standings is registered but unlinked until the
- * Table screen feeds it real results — no dead buttons.
+ * screens are built. Standings has no destination in this shell: it is
+ * shown only from the match flows, which pass real results — no dead
+ * buttons, no placeholder destination.
  */
 @Composable
 fun EstemshanNav() {
@@ -129,6 +128,8 @@ fun EstemshanNav() {
           state = authState,
           onAnonymous = vm::signInAnonymously,
           onEmail = vm::signInWithEmail,
+          onSignUp = vm::signUpWithEmail,
+          onGoogle = vm::signInWithGoogle,
           onEnter = { nav.navigate(Routes.LOBBY) { popUpTo(Routes.LOGIN) { inclusive = true } } },
         )
       }
@@ -395,18 +396,16 @@ fun EstemshanNav() {
       onlineMatchGraph(nav) {
         nav.navigate(Routes.LOBBY) { popUpTo(ONLINE_MATCH_GRAPH) { inclusive = true } }
       }
-      composable(Routes.STANDINGS) {
-        // Unlinked until the Table screen supplies real match results.
-        FinalStandingsScreen(buildStandings(emptyMap()))
-      }
       composable(Routes.PROFILE) {
         ProfileScreen(
           uid = (authState as? AuthUiState.SignedIn)?.uid ?: "",
+          label = (authState as? AuthUiState.SignedIn)?.label ?: "",
         )
       }
       composable(Routes.SETTINGS) {
         SettingsRoute(
           uid = (authState as? AuthUiState.SignedIn)?.uid ?: "",
+          label = (authState as? AuthUiState.SignedIn)?.label ?: "",
           onSignOut = {
             vm.signOut()
             nav.navigate(Routes.LOGIN) { popUpTo(Routes.SETTINGS) { inclusive = true } }
@@ -435,13 +434,22 @@ fun EstemshanNav() {
 }
 
 @Composable
-private fun LoginScreen(  state: AuthUiState,
+private fun LoginScreen(
+  state: AuthUiState,
   onAnonymous: () -> Unit,
   onEmail: (String, String) -> Unit,
+  onSignUp: (String, String) -> Unit,
+  onGoogle: () -> Unit,
   onEnter: () -> Unit,
 ) {
+  // No import outside this block: the Web client id is owner-supplied, and
+  // an unconfigured build must explain itself instead of failing on tap.
+  val googleConfigured = com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank()
   var email by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
+  // S02/Q5: sign-in vs create-account is a local form choice; the auth state
+  // from the repository stays the single source of truth for the result.
+  var createAccount by remember { mutableStateOf(false) }
 
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -465,14 +473,37 @@ private fun LoginScreen(  state: AuthUiState,
       visualTransformation = PasswordVisualTransformation(),
     )
     Spacer(Modifier.height(16.dp))
-    Button(onClick = { onEmail(email, password) }) { Text(stringResource(R.string.login_sign_in)) }
+    Button(
+      onClick = {
+        if (createAccount) onSignUp(email, password) else onEmail(email, password)
+      },
+    ) {
+      Text(stringResource(if (createAccount) R.string.login_create_account else R.string.login_sign_in))
+    }
+    TextButton(onClick = { createAccount = !createAccount }) {
+      Text(stringResource(if (createAccount) R.string.login_sign_in_instead else R.string.login_no_account))
+    }
     Spacer(Modifier.height(8.dp))
     Button(onClick = onAnonymous) { Text(stringResource(R.string.login_play_anonymously)) }
+    Spacer(Modifier.height(8.dp))
+    Button(onClick = onGoogle, enabled = googleConfigured) {
+      Text(stringResource(R.string.login_google))
+    }
+    if (!googleConfigured) {
+      Text(stringResource(R.string.login_google_unavailable))
+    }
     Spacer(Modifier.height(16.dp))
     when (state) {
-      is AuthUiState.SigningIn -> Text(stringResource(R.string.login_signing_in))
+      is AuthUiState.SigningIn -> Text(
+        stringResource(if (createAccount) R.string.login_signing_up else R.string.login_signing_in),
+      )
       is AuthUiState.SignedIn -> {
         Text(stringResource(R.string.login_signed_in))
+        // A uid is an identity, not a name. Only render a real label here;
+        // displayName / email local-part are fine, the uid fallback is not.
+        if (state.label != state.uid) {
+          Text(stringResource(R.string.login_signed_in_as, state.label))
+        }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onEnter) { Text(stringResource(R.string.login_enter)) }
       }

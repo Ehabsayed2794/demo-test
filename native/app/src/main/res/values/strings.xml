@@ -224,10 +224,22 @@
   <string name="login_enter">Enter</string>
   <!-- %1$s is the auth failure message, passed through from the auth layer. -->
   <string name="login_error">Error: %1$s</string>
+  <!-- S02 / Q5: the create-account branch of the same email/password form. -->
+  <string name="login_create_account">Create account</string>
+  <string name="login_no_account">New here? Create an account</string>
+  <string name="login_sign_in_instead">Already have an account? Sign in</string>
+  <string name="login_signing_up">Creating account…</string>
+  <!-- %1$s is the display label only; a uid fallback is never rendered in the login UI. -->
+  <string name="login_signed_in_as">Signed in as %1$s</string>
+  <!-- Q5 (owner 2026-12-06): Google sign-in via Credential Manager. -->
+  <string name="login_google">Sign in with Google</string>
+  <string name="login_google_unavailable">Google sign-in is not configured yet. Ask the app owner to add the Web client ID and register this build\'s SHA-1 fingerprint.</string>
 
   <!-- Profile -->
   <string name="profile_title">Profile</string>
   <string name="profile_signed_in">Signed in</string>
+  <!-- Owner decision 2026-12-06: guest/anonymous sessions display this name. -->
+  <string name="guest_name">Guest</string>
 
   <!-- Settings -->
   <string name="settings_title">Settings</string>

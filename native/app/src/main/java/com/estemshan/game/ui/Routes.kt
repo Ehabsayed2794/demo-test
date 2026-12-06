@@ -17,7 +17,6 @@ object Routes {
   fun roomPath(code: String): String = "$ROOM/$code"
   const val BIDDING = "bidding"
   const val TABLE = "table"
-  const val STANDINGS = "standings"
   const val CHOOSE_LEVEL = "choose_level"
   /** S36 — the Create Game configuration screen the lobby's Create Room opens. */
   const val CREATE_GAME = "create_game"

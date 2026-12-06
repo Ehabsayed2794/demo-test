@@ -19,6 +19,14 @@ class AuthPortAdapterTest {
     override suspend fun signInWithEmail(email: String, password: String): Result<String> =
       Result.success(uid ?: "uid-mail")
 
+    override suspend fun createUserWithEmailAndPassword(
+      email: String,
+      password: String,
+    ): Result<AuthIdentity> = Result.success(AuthIdentity(uid ?: "uid-new"))
+
+    override suspend fun signInWithGoogleToken(idToken: String): Result<AuthIdentity> =
+      Result.success(AuthIdentity("uid-google"))
+
     override fun currentUid(): String? = uid
 
     override fun signOut() = Unit

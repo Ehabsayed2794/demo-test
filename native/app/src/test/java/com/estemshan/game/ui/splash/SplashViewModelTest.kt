@@ -1,6 +1,7 @@
 package com.estemshan.game.ui.splash
 
 import com.estemshan.game.data.AuthBackend
+import com.estemshan.game.data.AuthIdentity
 import com.estemshan.game.data.AuthRepository
 import com.estemshan.game.data.AuthUiState
 import com.estemshan.services.PlayerPort
@@ -20,6 +21,12 @@ private class FakeSplashBackend(val persistedUid: String?) : AuthBackend {
   override suspend fun signInAnonymously(): Result<String> = Result.success("uid-anon")
   override suspend fun signInWithEmail(email: String, password: String): Result<String> =
     Result.success("uid-mail")
+  override suspend fun createUserWithEmailAndPassword(
+    email: String,
+    password: String,
+  ): Result<AuthIdentity> = Result.success(AuthIdentity("uid-new"))
+  override suspend fun signInWithGoogleToken(idToken: String): Result<AuthIdentity> =
+    Result.success(AuthIdentity("uid-google"))
   override fun currentUid(): String? = persistedUid
   override fun signOut() = Unit
 }
