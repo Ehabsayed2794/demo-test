@@ -13,6 +13,8 @@ native/.gradle/
 native/**/build/
 # S3: real release Firebase values; template is committed, values are not
 native/firebase-release.properties
+# Deploy-time Functions env (worker URLs, public web key, service uid)
+native/functions/.env
 # S4: release keystore + its credentials, never committed
 native/keystore-release.properties
 native/*.jks

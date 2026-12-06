@@ -35,6 +35,10 @@ import {
   createServiceHandlers,
   serviceRouteName,
 } from "./service-routes.js";
+import { ackAppliedEvents, exportPendingEvents } from "./export-leg.js";
+import { createFirestoreRest } from "./firestore-rest.js";
+import { runApplyTick } from "./apply-tick.js";
+import { runSeedPoll } from "./seed-poll.js";
 import { logEvent } from "./logging.js";
 
 const SERVICE = "estemshan-ranked";
@@ -214,6 +218,91 @@ async function dispatchService(request, handler, verifyService) {
 }
 
 /**
+ * Forwards a submodule log record (seed poll / apply tick / Firestore REST)
+ * to the allow-listed logger as its event name plus, at most, a fixed skip
+ * reason or an HTTP status (summary counts are dropped here — the logger's
+ * allow-list has no such fields); nothing here can carry a uid, a token, a
+ * path or a payload value, and the
+ * raw error object is never handed to the logger.
+ */
+function scheduledLog(record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return;
+  const fields = {};
+  if (
+    record.event === "seed_poll_skip" &&
+    typeof record.reason === "string" &&
+    /^[a-z0-9-]+$/.test(record.reason)
+  ) {
+    fields.kind = record.reason;
+  }
+  if (Number.isInteger(record.status)) fields.status = record.status;
+  logEvent(typeof record.event === "string" ? record.event : "scheduled", fields);
+}
+
+/**
+ * One cron tick (`scheduled` in wrangler.toml): seed poll, then apply tick,
+ * both over the privileged Firestore REST client built from the Worker
+ * Secrets. The injected clock is the controller's scheduled time, so a
+ * delayed tick still polls/acks against the instant it was scheduled for.
+ *
+ * Failure contract: the client cannot be built without its Secret (no
+ * credential, no project id) — that is a fixed-code log line and a no-op
+ * tick. Each leg is caught separately, so a seed failure never blocks the
+ * apply leg (and vice versa); only allow-listed kind/code fields are
+ * logged, never an error message, a uid, a token or a document value.
+ */
+async function runScheduled(controller, env) {
+  const scheduledTime = controller?.scheduledTime;
+  const now = () =>
+    Number.isFinite(scheduledTime) ? scheduledTime : Date.now();
+
+  let firestore;
+  try {
+    firestore = createFirestoreRest({
+      serviceAccountJson: env?.FIREBASE_SERVICE_ACCOUNT_JSON,
+      projectId: env?.FIREBASE_PROJECT_ID,
+      now,
+      log: scheduledLog,
+    });
+  } catch {
+    logEvent("scheduled_config_failed", {
+      kind: "firestore_rest",
+      code: "CONFIGURATION",
+    });
+    return;
+  }
+
+  try {
+    await runSeedPoll({
+      firestore,
+      matchNamespace: env?.MATCH_DO,
+      now,
+      log: scheduledLog,
+    });
+  } catch {
+    logEvent("scheduled_phase_failed", {
+      kind: "seed_poll",
+      code: "SEED_POLL_FAILED",
+    });
+  }
+
+  try {
+    await runApplyTick({
+      firestore,
+      exportPendingEvents: () => exportPendingEvents({ d1: env?.DB }),
+      ackAppliedEvents: ({ eventKeys }) =>
+        ackAppliedEvents({ d1: env?.DB, eventKeys, now }),
+      log: scheduledLog,
+    });
+  } catch {
+    logEvent("scheduled_phase_failed", {
+      kind: "apply_tick",
+      code: "APPLY_TICK_FAILED",
+    });
+  }
+}
+
+/**
  * Builds a Worker with an injectable token verifier and handler table.
  *
  * Production wiring will pass a verifier that checks the caller's Firebase ID
@@ -319,6 +408,19 @@ export function createWorker({
       } catch {
         return fail("INTERNAL", "The callable failed.");
       }
+    },
+
+    // Cron entry point (wrangler.toml [triggers]): seed poll, then apply
+    // tick — see runScheduled. Kept on the same returned object as `fetch`
+    // so the default export carries both handlers with no extra wiring.
+    async scheduled(controller, env, ctx) {
+      const run = runScheduled(controller, env);
+      try {
+        ctx?.waitUntil?.(run);
+      } catch {
+        // waitUntil itself failed: the returned promise still carries the run.
+      }
+      return run;
     },
   };
 }
