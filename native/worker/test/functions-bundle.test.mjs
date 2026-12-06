@@ -78,11 +78,36 @@ const onSchedule = (schedule, handler) => {
   return fn;
 };
 
+// Firestore document triggers (D6 seed leg) carry the same `__endpoint` marker
+// as scheduled functions — the Firebase CLI dispatch key — so the export loop
+// below validates the seed trigger exactly like the scheduled exports.
+const onDocumentCreated = (document, handler) => {
+  const fn = (...args) => handler(...args);
+  fn.__endpoint = { trigger: "firestore" };
+  return fn;
+};
+
+const makeDbRef = (path = "") => ({
+  child: (childPath) => makeDbRef(`${path}/${childPath}`),
+  once: async (eventType) => ({
+    key: path ? path.split("/").pop() : null,
+    exists: () => false,
+    forEach: () => true,
+  }),
+  remove: async () => ({}),
+});
+
+const makeDatabase = () => ({
+  ref: (path) => makeDbRef(path ?? ""),
+});
+
 const STUBS = {
   "firebase-functions/v2/https": { HttpsError, onCall },
   "firebase-functions/v2/scheduler": { onSchedule },
+  "firebase-functions/v2/firestore": { onDocumentCreated },
   "firebase-admin/firestore": { getFirestore: makeDb, FieldValue },
   "firebase-admin/auth": { getAuth: () => ({ deleteUser: async () => {} }) },
+  "firebase-admin/database": { getDatabase: makeDatabase },
   "firebase-admin/app": { initializeApp: () => ({}) },
   "firebase-admin": { initializeApp: () => ({}) },
 };

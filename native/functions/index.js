@@ -38,6 +38,8 @@ const exported = {
   pollSearch: kotlin.pollSearch,
   cancelSearch: kotlin.cancelSearch,
   playUnranked: kotlin.playUnranked,
+  seedProfilesOnMatchCreated: kotlin.seedProfilesOnMatchCreated,
+  applyExportedProfileUpdates: kotlin.applyExportedProfileUpdates,
 };
 
 for (const [name, fn] of Object.entries(exported)) {
