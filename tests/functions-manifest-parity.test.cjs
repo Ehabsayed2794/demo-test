@@ -46,6 +46,9 @@ const EXPECTED_NAMES = [
   "playUnranked",
   // V1 account deletion (owner ruling 2026-12-01 §6).
   "deleteAccount",
+  // D6 - the Firestore match-creation seed trigger and the scheduled apply.
+  "seedProfilesOnMatchCreated",
+  "applyExportedProfileUpdates",
 ].sort();
 
 let failures = 0;
@@ -174,7 +177,7 @@ check(
     : "extra in manifest: " + extraInManifest.join(", "),
 );
 
-// --- 5. Exact match against the canonical 16 -------------------------------
+// --- 5. Exact match against the canonical 19 -------------------------------
 const manifestArray = [...manifestKeys].sort();
 check(
   "Kotlin @JsName set equals canonical exports",

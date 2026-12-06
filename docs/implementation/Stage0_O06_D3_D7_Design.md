@@ -6,7 +6,7 @@
 
 **Implementation status (2026-11-09, all UNCOMMITTED in the working tree):**
 - `DoSchema.kt`: `match_outbox` table.
-- `DoStorage.kt`: `D1_LEDGER_SCHEMA` (`ranked_events`) added alongside `CENTRAL_SCHEMA`; `appendLedger` implemented (posts the S62 record to `match_outbox`, sentinel-resolved, `INSERT OR IGNORE` on the event_key); `readCorrectionWindow` still fail-closed by design.
+- `DoStorage.kt`: `D1_LEDGER_SCHEMA` (`ranked_events`) added alongside `CENTRAL_SCHEMA`; `appendLedger` implemented (posts the S62 record to `match_outbox`, sentinel-resolved, `INSERT OR IGNORE` on the event_key); `readCorrectionWindow` — since implemented over the DO-local `corrections_window` table (bounded newest-first; a corrupt row fails the read closed; see the §3.2 update).
 - `native/worker/src/d1-drain.js` (new): `buildDrainSteps` / `drainOnce` / `outboxBackoff` — drains rows to D1, resolves `player_id` inside the batch.
 - `native/worker/src/match-do.js`: `alarm()` + `armOutboxAlarm()` (armed after each successful RPC; envelope unchanged).
 - Evidence: `:authority-core:jsNodeTest` 161/161, `:functions:jsNodeTest` 631/631, worker `node --test` 63/63 — 0 skipped.
@@ -111,7 +111,9 @@ CREATE INDEX IF NOT EXISTS idx_ranked_events_player ON ranked_events(player_id);
 
 And the shared `identities` table (Phase 1, `CENTRAL_SCHEMA`) stays the one joint: provider-scoped `uid → player_id`, no PII.
 
-**Semantics vs the Firestore ledger:** the Firebase path writes one document into *two* collections (`settlementLedger` +, for corrections, `settlementCorrections`) inside one transaction. The DO path writes **one** `match_outbox` row per record; the D1 `ranked_events` keeps the FULL record, including `outcomeKind = CORRECTED`. Nothing is lost, but the corrections-window **read** on the DO path is fail-closed until a D1-window read is wired — which means the R25 repeat detector stays **silent (logged) on the DO path** in this milestone. That is by choice: wiring the window read against an unbound D1 would be architecture theatre. It is listed under §5.
+**Semantics vs the Firestore ledger:** the Firebase path writes one document into *two* collections (`settlementLedger` +, for corrections, `settlementCorrections`) inside one transaction. The DO path writes **one** `match_outbox` row per record and, for a `CORRECTED` record only, mirrors the same full record into the per-match DO's own `corrections_window` table in the **same post-commit stretch** (`appendLedger`, `INSERT OR IGNORE` on the event_key, the one resolved `appendedAt` reused as the recency key — the DO-local counterpart of `settlementCorrections`); the D1 `ranked_events` keeps the FULL record, including `outcomeKind = CORRECTED`. `readCorrectionWindow()` on the DO path therefore reads **that DO-local table**, newest-first (`occurred_at DESC, event_key DESC`), bounded to `SettlementLedger.DETECT_WINDOW` (50) — **no D1 read in the settlement stretch** (§1; PreLaunch Checklist item 16). A row whose JSON is corrupt or not an object fails the read closed; the best-effort detector then logs `S62_LEDGER_READ_FAILED` and that diagnostic is silent, but the settlement has already committed, so the outcome never changes. Pinned by `DoCorrectionWindowTest` and `DoStorageTest`'s R25 block (empty window, 60-row bound, corrupt-row fail-closed, no uid/payload in log lines).
+
+**Per-match boundary / known risk (not implemented):** the window lives in one match's DO (one DO per match), so it can only ever sample that match's corrections. The same player or table corrected again in *other* matches (other DOs) is invisible to this read, and cross-match repeat detection cannot fire from it — the E9 platform evidence explicitly does not prove cross-match repeat detection (`Stage0_E9_Recovery_Report.md` pointer, 2026-12-02). Closing that limit would need a shared detector over the drained D1 records **outside** the settlement stretch; it must not be wired as a D1 read into the DO authority path.
 
 ### 3.3 Exactly-once story (unchanged, verified at every layer)
 
@@ -125,7 +127,7 @@ And the shared `identities` table (Phase 1, `CENTRAL_SCHEMA`) stays the one join
 ## 4. What this milestone does NOT do (explicit, for the owner)
 
 - No real D1 is created, no `wrangler.toml` `[[d1_databases]]` binding is added, nothing is deployed. `env.DB` in production remains **absent** until you approve §6.
-- `readCorrectionWindow()` on the DO path stays **fail-closed unimplemented** (detector silent, logged) — §3.2.
+- No D1-backed or cross-match corrections window: `readCorrectionWindow()` on the DO path is implemented over the per-match DO-local `corrections_window` only (bounded newest-first; a corrupt row fails the read closed and only silences that detector diagnostic) — §3.2. Cross-match repeat detection remains unimplemented.
 - No migration of pre-DO matches; the Firebase path is untouched.
 - No merge of PR #199; no commit until you say so.
 
@@ -144,7 +146,7 @@ Official D1 pricing page (developers.cloudflare.com/d1/platform/pricing/ — las
 1. **Local D1 simulation verdict:** no workerd/Miniflare on this machine and no network-fetch is authorized by `NODEJS_SAFE_USAGE.md` — so the D1 surface is tested here against **`node:sqlite`** (the same SQLite engine D1 runs, including `INSERT OR IGNORE`, `ON CONFLICT … DO NOTHING`, transactions). The genuinely-unverifiable parts are the workerd `alarm()` wake-up and the real `env.DB.batch()` call, which need the §6-approved milestone. Accept this split?
 2. **Provisioning gate** (§5): yes / no / later.
 3. **`match_outbox` keeps `uid`** (staging table, §3.1) — accept?
-4. **R25 detector stays silent on the DO path** until the post-D1 milestone wires the corrections window — accept?
+4. **R25 (superseded question):** the DO-path corrections read is implemented DO-locally (§3.2; owner ruling 2026-12-01 #4) — the remaining decision is whether to accept the cross-match repeat-detection limit recorded in §3.2 as a known risk.
 5. **PR #199 merge** remains your explicit call; nothing merges from this milestone alone.
 
 ## 7. Owner rulings (2026-11-09)
