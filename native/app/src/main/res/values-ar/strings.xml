@@ -139,10 +139,22 @@
   <string name="login_signing_in">جاري الدخول...</string>
   <string name="login_signed_in">تم الدخول بنجاح ✅</string>
   <string name="login_enter">دخل بياناتك</string>
-  <string name="login_error">حصلت مشكلة في الدخول، جرّب تاني 😅</string>
+  <string name="login_error">حصلت مشكلة في الدخول: ⁨%1$s⁩</string>
+  <!-- S02 / Q5: الفرع الخاص بإنشاء حساب في نفس نموذج الإيميل والباسورد. -->
+  <string name="login_create_account">اعمل حساب</string>
+  <string name="login_no_account">جديد هنا؟ اعمل حساب</string>
+  <string name="login_sign_in_instead">عندك حساب؟ ادخل</string>
+  <string name="login_signing_up">جاري إنشاء الحساب…</string>
+  <!-- %1$s هو الاسم المعروض فقط؛ المعرّف (uid) لا يظهر أبدًا في شاشة الدخول. -->
+  <string name="login_signed_in_as">إنت داخل بحساب ⁨%1$s⁩</string>
+  <!-- Q5 (قرار المالك 2026-12-06): الدخول بـ Google عبر Credential Manager. -->
+  <string name="login_google">الدخول بـ Google</string>
+  <string name="login_google_unavailable">الدخول بـ Google مش متاح لسه. اطلب من صاحب التطبيق يضيف معرّف عميل الويب ويسجّل بصمة SHA-1 للنسخة دي.</string>
 
   <string name="profile_title">بروفايلك 🎮</string>
   <string name="profile_signed_in">إنت داخل بحسابك ✅</string>
+  <!-- قرار المالك 2026-12-06: جلسات الضيف/المجهول تعرض هذا الاسم. -->
+  <string name="guest_name">ضيف</string>
 
   <string name="settings_title">إعدادات اللعبة ⚙️</string>
   <string name="settings_account">الحساب</string>

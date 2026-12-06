@@ -22,5 +22,15 @@ class LoginViewModel(
     viewModelScope.launch { repo.signInWithEmail(email, password) }
   }
 
+  /** Q5: account creation rides the same repo/state flow as sign-in. */
+  fun signUpWithEmail(email: String, password: String) {
+    viewModelScope.launch { repo.signUpWithEmail(email, password) }
+  }
+
+  /** Q5 (owner 2026-12-06): Google credential → Firebase session, no linking. */
+  fun signInWithGoogle() {
+    viewModelScope.launch { repo.signInWithGoogle() }
+  }
+
   fun signOut() = repo.signOut()
 }

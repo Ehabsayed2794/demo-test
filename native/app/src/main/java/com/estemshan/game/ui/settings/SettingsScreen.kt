@@ -47,6 +47,7 @@ private const val PRIVACY_POLICY_WEB_URL =
 @Composable
 fun SettingsRoute(
   uid: String,
+  label: String,
   versionName: String = BuildConfig.VERSION_NAME,
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
@@ -57,6 +58,7 @@ fun SettingsRoute(
   val sound by vm.soundEnabled.collectAsStateWithLifecycle()
   SettingsScreen(
     uid = uid,
+    label = label,
     soundEnabled = sound,
     versionName = versionName,
     onSoundChange = vm::setSoundEnabled,
@@ -69,6 +71,7 @@ fun SettingsRoute(
 @Composable
 fun SettingsScreen(
   uid: String,
+  label: String,
   soundEnabled: Boolean,
   versionName: String,
   onSoundChange: (Boolean) -> Unit,
@@ -76,6 +79,10 @@ fun SettingsScreen(
   onDeleteAccount: () -> Unit,
   onNotices: () -> Unit,
 ) {
+  // The account row shows the human-readable label (see
+  // [settingsDisplayLabel]); [uid] is only used to recognise and suppress
+  // the last-resort uid fallback, never rendered itself.
+  val displayLabel = settingsDisplayLabel(label, uid, stringResource(R.string.guest_name))
   val context = LocalContext.current
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -91,7 +98,7 @@ fun SettingsScreen(
     ) {
       Column(Modifier.weight(1f)) {
         Text(stringResource(R.string.settings_account), style = MaterialTheme.typography.titleMedium)
-        Text(shortUid(uid), style = MaterialTheme.typography.labelLarge)
+        Text(displayLabel, style = MaterialTheme.typography.labelLarge)
       }
     }
 
@@ -151,8 +158,21 @@ fun SettingsScreen(
   }
 }
 
-fun shortUid(uid: String): String =
-  if (uid.length <= 12) uid else uid.take(6) + "…" + uid.takeLast(4)
+/**
+ * The account name shown in Settings — the same contract as
+ * `profileDisplayLabel` on the Profile surface: the trimmed
+ * human-readable [label] when it is a real name, otherwise [guestName]
+ * (owner decision 2026-12-06: "Guest" / "ضيف"; the composable passes the
+ * locale-correct `R.string.guest_name`). A label that is only the
+ * last-resort uid fallback (it equals [uid]) or that is blank is never
+ * presented as the account name, no truncated uid form is rendered
+ * either, and the uid itself is never returned. Pure helper so the
+ * label/uid rendering contract is JVM-testable without a composable test.
+ */
+fun settingsDisplayLabel(label: String, uid: String, guestName: String): String {
+  val trimmed = label.trim()
+  return if (trimmed.isEmpty() || trimmed == uid) guestName else trimmed
+}
 
 @Preview(showBackground = true, backgroundColor = 0xFF0D0A07)
 @Composable
@@ -160,6 +180,7 @@ private fun SettingsPreview() {
   EstemshanTheme {
     SettingsScreen(
       uid = "abc123def456ghi789",
+      label = "Sara",
       soundEnabled = true,
       versionName = "0.1.0",
       onSoundChange = {},

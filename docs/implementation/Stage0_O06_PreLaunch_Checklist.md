@@ -44,7 +44,7 @@
 
 10. **UID hygiene audit (owner ruling 3).** Verify **no** log line anywhere logs a uid or a payload: drain logs counts only (fixed 2026-11-09); `S62_*` lines print matchId/counts/kinds only. Grep the Worker/DO/core for anything else before launch.
 11. **Player ID migration (Phase 2+).** Re-key `profiles`, `timeout_counts`, `settlement_claim`, D1 `ranked_events` consumption, and eventually the Firebase `:functions` path onto `player_id`; keep one D1 ledger; zero-user backfill is trivial today. Design: `Stage0_O06_Internal_Player_ID_Design.md`.
-12. **Anonymous → Email linking.** Decide V1 support (Firebase already preserves the uid, so `identities` needs no change when linking is used correctly) — or document "unsupported at V1" so a guest who later registers doesn't silently fork their progress.
+12. **Anonymous → registered linking — UNSUPPORTED in V1 (owner ruling 2026-12-06, T7 CLOSED).** A guest who registers (email sign-up or Google sign-in) is signed in as a **new uid**; guest progress is not carried over. Do not call `linkWithCredential` and do not fork the guest uid. No `identities` change is needed because V1 never links; the new registration is a separate account. Pointer: `docs/decisions/OPEN_QUESTIONS.md` §C T7.
 
 ## Operations / cost ceiling
 
