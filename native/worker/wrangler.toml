@@ -1,13 +1,12 @@
-# E3.1 / O-06 — local scaffold with the DO binding.
+# E3.1 / O-06 — DO binding + owner-approved D1 binding (2026-12-06 deploy).
 #
 # Deliberately absent, always:
-#   - account_id / routes          (nothing here is deployable yet; needs owner approval)
-#   - D1 bindings                  (O-06 slice 2: ledger / backup / outbox)
-#   - vars / secrets               (the Worker has no credentials)
+#   - account_id / routes          (account is selected by the deploy command)
+#   - vars                         (the Worker has no inline credentials)
 #
 # The DO binding + migration below are required for the match object to
-# exist at all — `wrangler dev --local` creates the DO locally with its
-# SQLite storage. No deployment, no token, no billing.
+# exist at all. The D1 binding is the approved ledger/apply-leg substrate;
+# the service subject allow-list is supplied as a Secret, never in this file.
 
 name = "estemshan-ranked"
 main = "src/index.js"
@@ -15,6 +14,14 @@ compatibility_date = "2026-10-23"
 
 durable_objects = { bindings = [ { name = "MATCH_DO", class_name = "MatchDO" } ] }
 
+[[d1_databases]]
+binding = "DB"
+database_name = "estemshan-ranked-events"
+database_id = "8fc11dcd-d581-44cd-9aa5-9eb1e85006be"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MatchDO"]
+
+[triggers]
+crons = ["* * * * *"]

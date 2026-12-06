@@ -85,6 +85,59 @@ the DO and the Worker's DO handler map). `reclaimInactiveSeat` is wired at both 
 touchpoints but deliberately not exposed as a public callable yet — changing that is a
 separate contract change.
 
+## Scheduled D6 tick (cron) + required Worker secrets
+
+`wrangler.toml` declares `[triggers] crons = ["* * * * *"]` (every minute,
+appended below the existing `[[d1_databases]]` / `[[migrations]]` stanzas —
+that existing D1 binding, `main`, `compatibility_date` and the DO migration
+are preserved verbatim). On each tick the Worker's `scheduled(controller, env, ctx)`
+handler (`src/app.js`) runs, in order:
+
+1. **Seed poll** (`runSeedPoll`, `src/seed-poll.js`) — one bounded, overlapping
+   query of recently created matches through the privileged Firestore REST
+   client, pushing each human roster's pre-images into that match's DO
+   (`env.MATCH_DO`) via `/rpc/seedProfiles`. It never writes to Firestore.
+2. **Apply tick** (`runApplyTick`, `src/apply-tick.js`) — one bounded page of
+   unapplied `profileUpdate` rows from D1 `ranked_events` (`env.DB`, via
+   `exportPendingEvents`), PATCHed into Firestore `players/{uid}` as absolute
+   folded values, then acked (`ackAppliedEvents`) only after every PATCH in
+   the page succeeded.
+
+Both legs use the injected clock `now = () => controller.scheduledTime`.
+Each leg is caught separately and failures log fixed reason codes only
+(`scheduled_config_failed` / `CONFIGURATION`,
+`scheduled_phase_failed` / `SEED_POLL_FAILED` | `APPLY_TICK_FAILED`, via the
+allow-listed logger) — never an error message, uid, token, path or payload
+value. If the credential cannot be built the tick is a no-op; the `fetch`
+authority path is unaffected either way.
+
+**Required Worker secrets** (set as Secrets — never values in this repo,
+never `vars`, never inline in `wrangler.toml`):
+
+| Secret | Used for |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Service-account credential the Firestore REST client (`src/firestore-rest.js`) exchanges for a short-lived datastore-scoped token; the only path that can write `players/{uid}` progression fields |
+| `FIREBASE_PROJECT_ID` | Firebase project id for that credential's Firestore/Datastore requests |
+
+**Owner-gated provisioning / deploy steps** (do not run any of these without
+explicit owner approval; nothing here is deployed by editing this repo):
+
+1. Confirm the D1 database behind the existing `[[d1_databases]]` `DB`
+   binding in `wrangler.toml` is the intended `estemshan-ranked-events`
+   database on the intended account (owner provisioning step).
+2. Set the two secrets on the Worker, entering values interactively at the
+   prompt (never in a file or command line): `wrangler secret put
+   FIREBASE_SERVICE_ACCOUNT_JSON` and `wrangler secret put
+   FIREBASE_PROJECT_ID`.
+3. Deploy as a separate owner-approved step (`wrangler deploy`), which is
+   what publishes the `scheduled()` handler and the every-minute cron
+   trigger together.
+4. Verify after deploy from the Worker logs: ticks should emit only the
+   modules' event lines or the fixed failure codes above; confirm a
+   newly created match is seeded and a settled match's progression lands in
+   `players/{uid}`. To back out, remove the `[triggers]` cron (or redeploy
+   the previous version) — the seed/apply legs are idempotent across ticks.
+
 ## Building the engine bundle
 
 The Worker imports the `:authority-core` production bundle — a build output, **not**
