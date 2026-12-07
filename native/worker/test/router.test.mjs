@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 import { createWorker } from "../src/app.js";
 import { createDoHandlers } from "../src/handlers.js";
+import { CALLABLES } from "../src/manifest.js";
 
 const AUTH = Object.freeze({ uid: "router-uid" });
 async function verifyToken(token) {
@@ -120,6 +121,74 @@ test("reclaimInactiveSeat is wired on the DO map but stays out of the public cal
   assert.equal(response.status, 404);
   assert.equal((await response.json()).error.status, "NOT_FOUND");
   assert.equal(calls.length, 0, "the DO must not be called for an unexposed callable");
+});
+
+test("ingestMatch is a DO service seam, never a public callable, and never reaches the DO via /call", async () => {
+  // The DO handler map only carries the uid-carrying decision seams; the
+  // ingestion seam is called by the scheduled poll through the namespace.
+  const { namespace, calls } = fakeNamespace(async () => jsonRes({ ok: true }));
+  assert.equal(createDoHandlers({ namespace }).ingestMatch, undefined);
+  assert.equal(CALLABLES.includes("ingestMatch"), false);
+
+  const w = createWorker({ verifyToken });
+  // A verified caller and an anonymous caller get the same answer: the name
+  // is not on the manifest, so dispatch answers NOT_FOUND before auth.
+  for (const token of ["test-token", null]) {
+    const response = await w.fetch(
+      call("ingestMatch", { matchId: "m1" }, { token }),
+      { MATCH_DO: namespace },
+    );
+    assert.equal(response.status, 404, `token=${token}`);
+    assert.equal((await response.json()).error.status, "NOT_FOUND");
+  }
+  assert.equal(calls.length, 0, "the DO must not be called for a non-callable");
+});
+
+test("the ingest seam has no outer HTTP route either", async () => {
+  // /rpc/ingestMatch is the DO's internal path. The outer Worker only serves
+  // /health, the service routes and /call/<callable>; a direct POST is a 404
+  // and never reaches the MATCH_DO namespace.
+  const { namespace, calls } = fakeNamespace(async () => jsonRes({ ok: true }));
+  const w = createWorker({ verifyToken });
+
+  const response = await w.fetch(
+    new Request("https://worker.test/rpc/ingestMatch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ data: { matchId: "m1" } }),
+    }),
+    { MATCH_DO: namespace },
+  );
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.status, "NOT_FOUND");
+  assert.equal(calls.length, 0);
+});
+
+test("settleMatch stays public with the unchanged {data} -> {result} envelope", async () => {
+  const settled = {
+    ok: true,
+    settled: true,
+    replayed: false,
+    you: { previousRp: 600, delta: 30 },
+  };
+  const { namespace, calls } = fakeNamespace(async () => jsonRes(settled));
+  const w = createWorker({ verifyToken });
+
+  const response = await w.fetch(
+    call("settleMatch", { matchId: "m1" }),
+    { MATCH_DO: namespace },
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { result: settled });
+  assert.equal(CALLABLES.includes("settleMatch"), true);
+  const forwarded = calls.find((entry) => entry.kind === "fetch");
+  assert.equal(forwarded.url, "https://match-do/rpc/settle");
+  assert.deepEqual(JSON.parse(forwarded.init.body), {
+    uid: "router-uid",
+    data: { matchId: "m1" },
+  });
 });
 
 test("an invalid matchId is rejected with 400 before the DO is called", async () => {

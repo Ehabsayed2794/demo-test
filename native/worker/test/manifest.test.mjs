@@ -23,6 +23,8 @@ import path from "node:path";
 
 import { CALLABLES, assertManifest } from "../src/manifest.js";
 import { HANDLERS } from "../src/handlers.js";
+import { DO_ROUTES } from "../src/do-rpc.js";
+import { serviceRouteName } from "../src/service-routes.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KOTLIN = path.resolve(
@@ -126,4 +128,47 @@ test("assertManifest rejects a handler that is not declared", () => {
     () => assertManifest({ ...HANDLERS, extraCallable: async () => ({}) }),
     /handler "extraCallable" is not declared/,
   );
+});
+
+// ── the settlement contract (V1 pins) ───────────────────────────────────
+
+test("ingestMatch is a DO service seam and NEVER a public callable", () => {
+  // Production ingestion is the scheduled poll calling the MATCH_DO namespace
+  // directly. It is a requiresUid:false DO route with no manifest entry, no
+  // outer HTTP route and no callable handler of its own.
+  assert.deepEqual(DO_ROUTES.ingestMatch, {
+    path: "/rpc/ingestMatch",
+    requiresUid: false,
+  });
+  assert.equal(CALLABLES.includes("ingestMatch"), false);
+  assert.equal(HANDLERS.ingestMatch, undefined);
+  assert.equal(serviceRouteName("/rpc/ingestMatch"), null);
+});
+
+test("the DO route table keeps the uid trust boundary: decisions carry a uid, service seams never do", () => {
+  const byBoundary = (requiresUid) =>
+    Object.entries(DO_ROUTES)
+      .filter(([, route]) => route.requiresUid === requiresUid)
+      .map(([name]) => name)
+      .sort();
+
+  assert.deepEqual(byBoundary(true), [
+    "reclaimInactiveSeat",
+    "resolveDecisionTimeout",
+    "settleMatch",
+  ]);
+  assert.deepEqual(byBoundary(false), ["ingestMatch", "seedProfiles"]);
+});
+
+test("settleMatch stays a public callable with the unchanged manifest order", () => {
+  // The public surface is exactly the three V1 callables, in the order the
+  // Firebase manifest lists them. Adding one is a deliberate contract change.
+  assert.deepEqual([...CALLABLES], [
+    "engineSmoke",
+    "settleMatch",
+    "resolveDecisionTimeout",
+  ]);
+  assert.equal(typeof HANDLERS.settleMatch, "function");
+  assert.equal(DO_ROUTES.settleMatch.path, "/rpc/settle");
+  assert.equal(DO_ROUTES.settleMatch.requiresUid, true);
 });

@@ -308,3 +308,87 @@ test("outboxBackoff ramps and caps at five minutes", () => {
 test("the drain page size is pinned", () => {
   assert.equal(DRAIN_BATCH_LIMIT, 100);
 });
+
+// ── exactly-once across redelivery and paging ────────────────────────────
+
+test("a re-delivered event_key after the D1 commit is absorbed: one ledger row, first payload wins", async () => {
+  const outbox = freshDoDb();
+  seedOutbox(outbox, [
+    { event_key: "m1", match_id: "m1", uid: "u1", payload: '{"v":1}', occurred_at: 1 },
+  ]);
+  const d1Db = freshD1();
+  const d1 = makeD1(d1Db);
+
+  await drainOnce({ sql: doSql(outbox), d1, uuid: uuidGen(), now: () => 1 });
+
+  // Crash after the D1 batch committed, before the DO-side DELETE: the same
+  // event is re-delivered, with a different payload.
+  seedOutbox(outbox, [
+    { event_key: "m1", match_id: "m1", uid: "u1", payload: '{"v":2}', occurred_at: 2 },
+  ]);
+  const result = await drainOnce({ sql: doSql(outbox), d1, uuid: uuidGen(), now: () => 2 });
+
+  assert.deepEqual(result, { drained: 1 });
+  const events = d1Rows(d1Db, "ranked_events");
+  assert.equal(events.length, 1, "one event_key can never become two ledger rows");
+  assert.equal(events[0].payload, '{"v":1}', "a redelivery must not rewrite the committed event");
+  assert.equal(d1Rows(d1Db, "identities").length, 1);
+  assert.equal(d1Rows(outbox, "match_outbox").length, 0);
+});
+
+test("a backlog over the page limit drains in bounded pages, each row exactly once", async () => {
+  const outbox = freshDoDb();
+  const total = DRAIN_BATCH_LIMIT + 1;
+  seedOutbox(
+    outbox,
+    Array.from({ length: total }, (_, index) => ({
+      event_key: `m${index}`,
+      match_id: `m${index}`,
+      uid: `u${index % 2}`,
+      occurred_at: index,
+    })),
+  );
+  const d1Db = freshD1();
+  const d1 = makeD1(d1Db);
+
+  assert.deepEqual(await drainOnce({ sql: doSql(outbox), d1, uuid: uuidGen(), now: () => 1 }), {
+    drained: DRAIN_BATCH_LIMIT,
+  });
+  assert.deepEqual(await drainOnce({ sql: doSql(outbox), d1, uuid: uuidGen(), now: () => 2 }), {
+    drained: 1,
+  });
+  assert.deepEqual(await drainOnce({ sql: doSql(outbox), d1, uuid: uuidGen(), now: () => 3 }), {
+    drained: 0,
+  });
+
+  const events = d1Rows(d1Db, "ranked_events");
+  assert.equal(events.length, total);
+  assert.equal(new Set(events.map((event) => event.event_key)).size, total);
+  assert.equal(d1Rows(d1Db, "identities").length, 2, "one identity per unique uid");
+  assert.equal(d1Rows(outbox, "match_outbox").length, 0);
+});
+
+test("the drain result carries counts only — never a uid or a payload value", async () => {
+  const outbox = freshDoDb();
+  seedOutbox(outbox, [
+    {
+      event_key: "m1",
+      match_id: "m1",
+      uid: "uid-secret-123",
+      payload: '{"rp":732}',
+      occurred_at: 1,
+    },
+  ]);
+
+  const result = await drainOnce({
+    sql: doSql(outbox),
+    d1: makeD1(freshD1()),
+    uuid: uuidGen(),
+    now: () => 1,
+  });
+
+  assert.deepEqual(result, { drained: 1 });
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes("uid-secret-123"), false);
+  assert.equal(serialized.includes("732"), false);
+});

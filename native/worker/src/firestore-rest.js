@@ -273,6 +273,18 @@ export function createFirestoreRest({
     return response.json();
   }
 
+  function matchDocuments(rows) {
+    if (!Array.isArray(rows)) {
+      throw new Error("firestoreRest: query returned an unreadable page.");
+    }
+    return rows
+      .filter((row) => row && row.document)
+      .map((row) => ({
+        name: row.document.name,
+        fields: row.document.fields ?? {},
+      }));
+  }
+
   async function queryMatchesCreatedAfter(isoTime, limit = 100) {
     if (typeof isoTime !== "string" || Number.isNaN(Date.parse(isoTime))) {
       throw new Error("firestoreRest: invalid createdAt cursor.");
@@ -300,16 +312,86 @@ export function createFirestoreRest({
     if (!response.ok) {
       throw new Error(`firestoreRest: query failed (${response.status}).`);
     }
-    const rows = await response.json();
-    if (!Array.isArray(rows)) {
-      throw new Error("firestoreRest: query returned an unreadable page.");
+    return matchDocuments(await response.json());
+  }
+
+  /**
+   * The ingestion leg's bounded look-back query: the SAME window shape as
+   * `queryMatchesCreatedAfter`, with a server-side `status == "complete"`
+   * equality filter added. In-progress matches are never returned, so the
+   * match poll cannot even read a converged snapshot of a running game.
+   * The composite filter and the page cap are the only differences.
+   */
+  async function queryCompletedMatchesCreatedAfter(isoTime, limit = 100) {
+    if (typeof isoTime !== "string" || Number.isNaN(Date.parse(isoTime))) {
+      throw new Error("firestoreRest: invalid createdAt cursor.");
     }
-    return rows
-      .filter((row) => row && row.document)
-      .map((row) => ({
-        name: row.document.name,
-        fields: row.document.fields ?? {},
-      }));
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new Error("firestoreRest: invalid query limit.");
+    }
+    const structuredQuery = {
+      from: [{ collectionId: "matches" }],
+      where: {
+        compositeFilter: {
+          op: "AND",
+          filters: [
+            {
+              fieldFilter: {
+                field: { fieldPath: "createdAt" },
+                op: "GREATER_THAN",
+                value: { timestampValue: isoTime },
+              },
+            },
+            {
+              fieldFilter: {
+                field: { fieldPath: "status" },
+                op: "EQUAL",
+                value: { stringValue: "complete" },
+              },
+            },
+          ],
+        },
+      },
+      orderBy: [
+        { field: { fieldPath: "createdAt" }, direction: "ASCENDING" },
+      ],
+      limit,
+    };
+    const response = await request("POST", `${documentsUrl}:runQuery`, {
+      structuredQuery,
+    });
+    if (!response.ok) {
+      throw new Error(`firestoreRest: completed-matches query failed (${response.status}).`);
+    }
+    return matchDocuments(await response.json());
+  }
+
+  /**
+   * Bounded, read-only listing of a subcollection (`matches/{id}/roundArchive`).
+   * `pageSize` is capped by the caller so an oversized archive collection is
+   * detectable as an overflow instead of being silently truncated. The path
+   * goes through `assertPath`: no caller-supplied value can escape the
+   * document namespace or inject a query parameter.
+   */
+  async function listCollection(path, limit = 100) {
+    assertPath(path);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new Error("firestoreRest: invalid collection limit.");
+    }
+    const response = await request(
+      "GET",
+      `${documentUrl(path)}?pageSize=${limit}`,
+    );
+    if (!response.ok) {
+      throw new Error(`firestoreRest: list failed (${response.status}).`);
+    }
+    const body = await response.json();
+    if (!body || !Array.isArray(body.documents)) {
+      throw new Error("firestoreRest: list returned an unreadable page.");
+    }
+    return body.documents
+      .filter((doc) => doc && typeof doc.name === "string")
+      .map((doc) => ({ name: doc.name, fields: doc.fields ?? {} }));
   }
 
   /**
@@ -360,7 +442,9 @@ export function createFirestoreRest({
 
   return Object.freeze({
     readDoc,
+    listCollection,
     queryMatchesCreatedAfter,
+    queryCompletedMatchesCreatedAfter,
     patchFields,
   });
 }

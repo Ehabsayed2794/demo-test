@@ -107,9 +107,11 @@ test("the DO route table wires seedProfiles without a uid and every decision rou
       resolveDecisionTimeout: "/rpc/timeout",
       reclaimInactiveSeat: "/rpc/reclaim",
       seedProfiles: "/rpc/seedProfiles",
+      ingestMatch: "/rpc/ingestMatch",
     },
   );
   assert.equal(DO_ROUTES.seedProfiles.requiresUid, false);
+  assert.equal(DO_ROUTES.ingestMatch.requiresUid, false);
   for (const name of [
     "settleMatch",
     "resolveDecisionTimeout",

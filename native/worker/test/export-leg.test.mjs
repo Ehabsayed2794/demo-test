@@ -22,6 +22,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createWorker } from "../src/app.js";
 import { CALLABLES } from "../src/manifest.js";
 import { HANDLERS } from "../src/handlers.js";
+import { runApplyTick } from "../src/apply-tick.js";
 import {
   ACK_BIND_LIMIT,
   ACK_MAX_KEYS,
@@ -778,5 +779,209 @@ test("export/ack logs carry no uid, email, token, payload or event key", async (
     ]) {
       assert.equal(line.includes(needle), false, `leaked: ${needle}`);
     }
+  }
+});
+
+// ── the whole chain: outbox -> ranked_events -> apply -> ack ─────────────
+
+function insertOutbox(
+  db,
+  {
+    key = "profile:m1:u1",
+    kind = PROFILE_UPDATE_KIND,
+    matchId = "m1",
+    uid = "u1",
+    payload = profilePayload(matchId, uid),
+    occurredAt = 111,
+  } = {},
+) {
+  db.prepare(
+    "INSERT INTO match_outbox(event_key, kind, match_id, uid, payload, occurred_at) VALUES (?,?,?,?,?,?)",
+  ).run(key, kind, matchId, uid, payload, occurredAt);
+}
+
+function fakeApplyFirestore() {
+  const patches = [];
+  return {
+    patches,
+    async patchFields(path, fields, mask) {
+      patches.push({ path, fields: { ...fields }, mask: [...mask] });
+    },
+  };
+}
+
+test("drain -> export -> apply -> ack runs the chain exactly once", async () => {
+  const outbox = new DatabaseSync(":memory:");
+  outbox.exec(OUTBOX_DDL);
+  insertOutbox(outbox, {
+    payload: profilePayload("m1", "u1", {
+      fields: { rp: 77, rankedGamesPlayed: 3 },
+    }),
+  });
+
+  const db = freshD1();
+  const d1 = makeD1(db);
+  const firestore = fakeApplyFirestore();
+  let uuidSeq = 0;
+  const tick = () =>
+    runApplyTick({
+      firestore,
+      exportPendingEvents: () => exportPendingEvents({ d1 }),
+      ackAppliedEvents: ({ eventKeys }) =>
+        ackAppliedEvents({ d1, eventKeys, now: () => 2000 }),
+    });
+
+  await drainOnce({
+    sql: doSql(outbox),
+    d1,
+    uuid: () => `00000000-0000-4000-8000-00000000000${++uuidSeq}`,
+    now: () => 1000,
+  });
+
+  assert.deepEqual(await tick(), {
+    ok: true,
+    events: 1,
+    players: 1,
+    acked: 1,
+    hasMore: false,
+  });
+  assert.equal(firestore.patches.length, 1);
+  assert.equal(firestore.patches[0].path, "players/u1");
+  assert.deepEqual(firestore.patches[0].fields, {
+    rp: 77,
+    rankedGamesPlayed: 3,
+  });
+  assert.deepEqual(firestore.patches[0].mask, ["rp", "rankedGamesPlayed"]);
+
+  // Second tick: the row is acked, so nothing is patched and nothing re-acked.
+  assert.deepEqual(await tick(), {
+    ok: true,
+    events: 0,
+    players: 0,
+    acked: 0,
+    hasMore: false,
+  });
+  assert.equal(firestore.patches.length, 1, "exactly one profile write for one event");
+
+  // Crash-after-D1-commit redelivery: the outbox row comes back; the drain is
+  // absorbed by event_key and the acked row is never applied again.
+  insertOutbox(outbox, {
+    payload: profilePayload("m1", "u1", { fields: { rp: 77 } }),
+  });
+  await drainOnce({
+    sql: doSql(outbox),
+    d1,
+    uuid: () => `00000000-0000-4000-8000-00000000000${++uuidSeq}`,
+    now: () => 3000,
+  });
+  assert.deepEqual(await tick(), {
+    ok: true,
+    events: 0,
+    players: 0,
+    acked: 0,
+    hasMore: false,
+  });
+
+  assert.equal(firestore.patches.length, 1);
+  assert.equal(
+    db.prepare("SELECT applied_at FROM ranked_events").get().applied_at,
+    2000,
+  );
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ranked_events").get().n, 1);
+});
+
+test("a failed profile patch acks nothing and the retry applies exactly once", async () => {
+  const outbox = new DatabaseSync(":memory:");
+  outbox.exec(OUTBOX_DDL);
+  insertOutbox(outbox, { uid: "u1" });
+  const db = freshD1();
+  const d1 = makeD1(db);
+  await drainOnce({
+    sql: doSql(outbox),
+    d1,
+    uuid: () => "00000000-0000-4000-8000-000000000001",
+    now: () => 1,
+  });
+
+  let down = true;
+  const patches = [];
+  const firestore = {
+    async patchFields(path) {
+      if (down) throw new Error("firestore down");
+      patches.push(path);
+    },
+  };
+  const tick = () =>
+    runApplyTick({
+      firestore,
+      exportPendingEvents: () => exportPendingEvents({ d1 }),
+      ackAppliedEvents: ({ eventKeys }) =>
+        ackAppliedEvents({ d1, eventKeys, now: () => 9 }),
+    });
+
+  await assert.rejects(() => tick(), /firestore down/);
+  assert.equal(
+    db.prepare("SELECT applied_at FROM ranked_events").get().applied_at,
+    null,
+    "no ack without a confirmed patch",
+  );
+
+  down = false;
+  assert.deepEqual(await tick(), {
+    ok: true,
+    events: 1,
+    players: 1,
+    acked: 1,
+    hasMore: false,
+  });
+  assert.deepEqual(patches, ["players/u1"]);
+  assert.equal(
+    db.prepare("SELECT applied_at FROM ranked_events").get().applied_at,
+    9,
+  );
+});
+
+test("the apply tick log carries counts only: no uid, event key or field value", async () => {
+  const outbox = new DatabaseSync(":memory:");
+  outbox.exec(OUTBOX_DDL);
+  insertOutbox(outbox, {
+    key: "profile:m1:uid-secret-123",
+    uid: "uid-secret-123",
+    payload: profilePayload("m1", "uid-secret-123", { fields: { rp: 732 } }),
+  });
+  const d1 = makeD1(freshD1());
+  await drainOnce({
+    sql: doSql(outbox),
+    d1,
+    uuid: () => "00000000-0000-4000-8000-000000000001",
+    now: () => 1,
+  });
+
+  const logs = [];
+  await runApplyTick({
+    firestore: { async patchFields() {} },
+    exportPendingEvents: () => exportPendingEvents({ d1 }),
+    ackAppliedEvents: ({ eventKeys }) =>
+      ackAppliedEvents({ d1, eventKeys, now: () => 2 }),
+    log: (record) => logs.push(record),
+  });
+
+  assert.equal(logs.length, 1);
+  assert.deepEqual(Object.keys(logs[0]).sort(), [
+    "acked",
+    "event",
+    "events",
+    "hasMore",
+    "ok",
+    "players",
+  ]);
+  const serialized = JSON.stringify(logs);
+  for (const needle of [
+    "uid-secret-123",
+    "profile:m1",
+    "732",
+    "players/uid-secret-123",
+  ]) {
+    assert.equal(serialized.includes(needle), false, `leaked: ${needle}`);
   }
 });
