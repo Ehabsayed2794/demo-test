@@ -22,6 +22,7 @@ import com.estemshan.functions.DecisionClock
 import com.estemshan.functions.DoSettlementDb
 import com.estemshan.functions.DoTimeoutDb
 import com.estemshan.functions.exportEventsFromStore
+import com.estemshan.functions.ingestMatchIntoStore
 import com.estemshan.functions.seedProfilesIntoStore
 import com.estemshan.functions.UnwiredSettlementDb
 import com.estemshan.functions.UnwiredTimeoutDb
@@ -186,6 +187,22 @@ object WorkerApi {
           )
         }
         seedProfilesIntoStore(sqlHandle, data)
+      }
+    }
+
+  /**
+   * Production match ingestion (`/rpc/ingestMatch`). The Worker has already
+   * read the converged match / roundArchive / seasons/current documents with
+   * its service credential; this seam validates them with the settlement
+   * parsers and upserts them into the DO's own SQLite state. No uid is passed
+   * and no Firestore write is made. A settled match is never overwritten.
+   * A null handle fails closed like every other storage-backed entry point.
+   */
+  @JsName("ingestMatch")
+  fun ingestMatch(data: dynamic, sqlHandle: dynamic): Promise<dynamic> =
+    ExportScope.promise {
+      guard {
+        ingestMatchIntoStore(sqlHandle, data)
       }
     }
 

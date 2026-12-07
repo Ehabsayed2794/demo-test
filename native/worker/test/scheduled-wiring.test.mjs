@@ -14,6 +14,7 @@ const wranglerToml = readFileSync(
   new URL("../wrangler.toml", import.meta.url),
   "utf8",
 );
+const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
 
 test("createWorker() exposes both fetch and scheduled handlers", () => {
   const worker = createWorker();
@@ -51,4 +52,23 @@ test("wrangler.toml keeps the D1 binding and adds the every-minute cron below it
     wranglerToml,
     /FIREBASE_SERVICE_ACCOUNT_JSON|FIREBASE_PROJECT_ID/,
   );
+});
+
+test("the cron sequence is seed poll, then match ingestion, then apply tick", () => {
+  // Static pin only: this suite never invokes scheduled(), so it needs no
+  // Firestore facade, DO binding or credential. The order matters — profiles
+  // must be in the DO before converged history, and a staged settlement must
+  // be applied after ingestion in the same tick.
+  const seed = appSource.indexOf("await runSeedPoll(");
+  const match = appSource.indexOf("await runMatchPoll(");
+  const apply = appSource.indexOf("await runApplyTick(");
+  assert.ok(seed >= 0 && match >= 0 && apply >= 0);
+  assert.ok(seed < match, "seed poll must run before match ingestion");
+  assert.ok(match < apply, "match ingestion must run before the apply tick");
+
+  assert.match(appSource, /import \{ runMatchPoll \} from "\.\/match-poll\.js";/);
+  assert.match(appSource, /kind: "match_poll"/);
+  assert.match(appSource, /code: "MATCH_POLL_FAILED"/);
+  // The new skip reason codes go through the same allow-listed logger path.
+  assert.match(appSource, /record\.event === "match_poll_skip"/);
 });

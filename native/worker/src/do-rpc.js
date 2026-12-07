@@ -4,8 +4,8 @@
 // `requiresUid` is the trust boundary, not a cosmetic flag:
 //   - the three decision entry points carry the verified user uid and are
 //     reachable only through the pinned public callable surface;
-//   - the D6 substrate seams (seedProfiles today, exportEvents when a
-//     direct-DO export is ever approved) carry NO user uid: the Worker has
+//   - the substrate seams (seedProfiles, ingestMatch, and exportEvents when
+//     a direct-DO export is ever approved) carry NO user uid: the Worker has
 //     already verified the service principal and the DO re-validates the
 //     payload. A service caller must never be able to name a user.
 //
@@ -27,6 +27,11 @@ export const DO_ROUTES = Object.freeze({
   }),
   reclaimInactiveSeat: Object.freeze({ path: "/rpc/reclaim", requiresUid: true }),
   seedProfiles: Object.freeze({ path: "/rpc/seedProfiles", requiresUid: false }),
+  // Production ingestion leg: the Worker has already read the converged
+  // Firestore documents with its service credential; the DO re-validates the
+  // whole payload. No user uid is carried or needed — a caller cannot name a
+  // player or supply its own scores through this seam.
+  ingestMatch: Object.freeze({ path: "/rpc/ingestMatch", requiresUid: false }),
 });
 
 /** The route whose path matches, or null (the caller answers 404). */

@@ -24,7 +24,9 @@ import com.estemshan.services.PlayerService
 import com.estemshan.services.RoomPort
 import com.estemshan.services.RoomService
 import com.estemshan.services.SeatReclaimPort
+import com.estemshan.services.SettlementCutover
 import com.estemshan.services.SettlementPort
+import com.estemshan.services.WorkerSettlement
 import com.estemshan.services.VoteKickReadPort
 import com.estemshan.services.VoteKickReadService
 import com.estemshan.services.VoteKickService
@@ -141,7 +143,21 @@ object OnlineServices {
    * a computed getter over the Firebase singleton MainActivity initializes.
    */
   val settlements: SettlementPort by lazy {
-    CallableSettlement(FirebaseModule.functions)
+    // Single-path cutover (owner approved): SettlementCutover runs exactly one
+    // factory — the Worker path while ACTIVE is WORKER, the legacy callable
+    // only on an explicit flip — and a Worker failure never falls back to the
+    // other path. The token lambda reads FirebaseAuth only when a settlement
+    // is actually attempted, never at wiring time.
+    SettlementCutover.create(
+      worker = {
+        WorkerSettlement(
+          idTokenProvider = {
+            FirebaseModule.auth.currentUser?.getIdToken(false)?.await()?.token
+          },
+        )
+      },
+      legacy = { CallableSettlement(FirebaseModule.functions) },
+    )
   }
 
   /**
