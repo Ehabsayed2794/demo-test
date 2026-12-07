@@ -27,9 +27,9 @@
 
 ## PR #199 readiness
 
-7. **Merge gate (owner decision, not before).** RP Port Design's gate: `:authority-core` compiles firebase-free ✔ (161/161 after the new ledger tests), `:functions` green ✔ (631/631), worker green ✔ (63/63 + the tick test below), 0 skipped ✔ — plus the open questions in items 8–9 and owner review. **Do not merge until the owner says.**
-8. **Step 4 — `reclaimOnce` on `TimeoutDb`** (or pinned fail-closed per D8). Not started.
-9. **Step 5 — Port the RP goldens** (`SettlementTest` RP, `SettlementLedgerTest`, `RpApplicationTest`) to real-SQLite evidence. Not started. (Current counts already green through the DoStorage/DoTimeout adapter tests; the full golden port is still open.)
+7. **Merge gate (owner decision, not before).** RP Port Design's gate: `:authority-core` compiles firebase-free ✔ and has **268** `@Test` sources in `src/jsTest` (not the stale "161/161"), `:functions` has **662** `@Test` sources (not the stale "631/631"), worker `npm test` is green at 18 files / 190 tests — 0 skipped ✔ — plus owner review. Items 8–9 below are now CLOSED (evidence there). **Do not merge until the owner says.**
+8. **Step 4 — `reclaimOnce` on `TimeoutDb` — IMPLEMENTED (not "Not started").** Core orchestration at `TimeoutResolutionDb.kt:710-772`; DO adapter at `DoStorage.kt:620-714` (inactivity read/write at :695-712); WorkerApi export `reclaimInactiveSeat` at `WorkerApi.kt:128-148`, DO route `/rpc/reclaim` at `do-rpc.js:28` (`requiresUid: true`), deliberately NOT a public callable. D8 (`RP_Port_Design.md:53-57`) allows implementation or fail-closed; the implemented branch was taken. Introduced in `127ae3e` (2026-11-09) and wired in `072c60f`. Real-SQLite coverage: `DoStorageTest.kt:735-876` (reclaim success, carried count, missing doc, corrupt-row fail-closed). This checklist line was stale on both counts.
+9. **Step 5 — RP goldens ported to real SQLite — IMPLEMENTED (not "Not started").** `RpGoldenPortTest.kt` (authority-core jsTest) is a 63-test, ~2,066-line port of the RP/ledger goldens onto `node:sqlite`; introduced in `f79248b` (2026-11-09, "43 tests") and extended in `57a45b7`, `6a8a935`, `72c117e`, `ae732b5`. The `DoStorageTest.kt` RP/outbox sections (:348-423, :476-587) and `DoCorrectionWindowTest.kt` (:36-298) add real-SQLite evidence. Original `:functions` goldens remain unchanged as Admin-path evidence. Deliberately NOT ported (documented at `RpGoldenPortTest.kt:56-63`): fake-observable write-order/read-count goldens and live-emulator goldens. This checklist line was stale.
 
 > **Pointer, 2026-12-02 (owner; the text above is history).** The owner accepted the E9 platform
 > evidence recorded in `docs/implementation/Stage0_E9_Recovery_Report.md`: a real DO on account B
@@ -66,11 +66,11 @@
 
 ## What already exists (evidence, not aspiration)
 
-- `:authority-core` **162/162** green · `:functions` **631/631** green · worker `node --test` **64/64** green (0 skipped anywhere).
+- `:authority-core` **268** `@Test` sources in `src/jsTest` (includes `RpGoldenPortTest`, `MatchIngestTest`, `DoCorrectionWindowTest`) · `:functions` **662** `@Test` sources · worker `npm test` **18 files / 190 tests** (0 skipped). These are source counts, not a single-run tally; run offline before relying on them.
 - Exactly-once pinned at both layers: claim-replay/restart re-read (`aMatchSettledThenReReadByAFreshAdapterNeverDoubleCounts`, `aConvergedMatchSettlesCorrectsClaimsAndReplays`), ledger-dedupe at the drain (`aConvergedMatchStagesOneLedgerEventAndAReplayStagesNone`, node: two-failed-ticks-then-success, re-delivery absorbed, rollback-atomic).
 - `identities` in central D1 stand-in (`node:sqlite`); cross-match `player_id` stability pinned at both layers (`theSameUidResolvesToOnePlayerIdAcrossIndependentMatches`, node: two-matches-one-player_id).
 - Design + failure matrix: `Stage0_O06_D3_D7_Design.md` (§2), `Stage0_O06_Internal_Player_ID_Design.md`.
-- **Known deliberate gaps (all listed above):** real D1/workerd (1–2), R25 cross-match limit (3 — DO-local window implemented, cross-match repeat detection not implemented), seed (4), export leg (5), apply-leg (5), PR #199 merge (7), Steps 4–5 (8–9).
+- **Known deliberate gaps (all listed above):** real D1/workerd (1–2), R25 cross-match limit (3 — DO-local window implemented, cross-match repeat detection not implemented), seed (4), export leg (5), apply-leg (5), PR #199 merge (7). Steps 4–5 are CLOSED (items 8–9), not gaps.
 
 ## Owner rulings (2026-11-09)
 
