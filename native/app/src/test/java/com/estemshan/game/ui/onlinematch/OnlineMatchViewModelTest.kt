@@ -3214,6 +3214,11 @@ class OnlineMatchViewModelTest {
     // merge seam; a wiring test observes the cadence through the Heartbeat
     // seam instead, so this stands in without a profile doc.
     override suspend fun markActive(uid: String) = Unit
+
+    // Profile naming has no path in the match flow.
+    override suspend fun displayName(uid: String): String? = null
+
+    override suspend fun setDisplayName(uid: String, name: String): Boolean = false
   }
 
   /** Records the S19 cadence's lifetime: started for a uid, then stopped. */

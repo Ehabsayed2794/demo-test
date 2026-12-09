@@ -3,6 +3,7 @@ package com.estemshan.game.ui.room
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.estemshan.game.data.OnlineServices
+import com.estemshan.game.data.RoomNamesPort
 import com.estemshan.services.RoomPort
 import com.estemshan.services.model.RoomDoc
 import com.estemshan.services.model.ServiceException
@@ -37,27 +38,90 @@ import kotlinx.coroutines.launch
  */
 class RoomViewModel(
   private val rooms: RoomPort = OnlineServices.rooms,
+  private val roomNames: RoomNamesPort = OnlineServices.roomNames,
 ) : ViewModel() {
 
   private val _state = MutableStateFlow(RoomUiState())
   val state: StateFlow<RoomUiState> = _state.asStateFlow()
 
   /**
+   * The roster the names currently in [RoomUiState.playerNames] belong to, or
+   * null when they must be loaded. Names come from the FREE Realtime Database
+   * board, not the undeployed callable. The poll runs every 4 s; the names only
+   * change when the players do, so one board read per roster change is enough.
+   * A failed/empty read is not recorded, so the next tick retries it.
+   */
+  /** The roster the cached/observed names belong to, not the names themselves. */
+  private var namesForRoster: List<String>? = null
+  private var nameObserver: AutoCloseable? = null
+  private var currentUid: String = ""
+  private var currentOwnName: String = ""
+
+  /**
    * Take the screen for [code]: load the room once. Re-entrant by design —
    * the screen calls this on entering composition, and a recomposition must
-   * not reload. The poll then calls [refresh] on its own cadence.
+   * not reload. A changed identity/name while the code stays the same is not a
+   * reload: it just re-publishes this player's name to the free board.
    */
-  fun open(code: String) {
-    if (_state.value.roomCode == code) return
+  fun open(code: String, uid: String = "", ownName: String = "") {
+    val changed = _state.value.roomCode != code
+    if (!changed) {
+      if (uid != currentUid || ownName != currentOwnName) {
+        currentUid = uid
+        currentOwnName = ownName
+        publishOwnName()
+      }
+      return
+    }
+    closeNameObserver()
+    namesForRoster = null
+    currentUid = uid
+    currentOwnName = ownName
     _state.value = RoomUiState(roomCode = code)
+    publishOwnName()
     refresh()
   }
 
-  /** One poll tick: re-read the room. Stops itself if the room is gone. */
+  private fun publishOwnName() {
+    val code = _state.value.roomCode ?: return
+    if (currentUid.isEmpty() || currentOwnName.isEmpty()) return
+    launch { runCatching { roomNames.publish(code, currentUid, currentOwnName) } }
+  }
+
+  private fun closeNameObserver() {
+    nameObserver?.close()
+    nameObserver = null
+    namesForRoster = null
+  }
+
+  /** One poll tick: re-read the room (and its names when the roster changed).
+   *  Stops itself if the room is gone. */
   fun refresh() {
     val code = _state.value.roomCode ?: return
     launch {
       val room = rooms.loadRoom(code)
+      if (room == null) {
+        closeNameObserver()
+        _state.value = _state.value.copy(room = null, playerNames = emptyMap())
+        return@launch
+      }
+      if (room.players != namesForRoster) {
+        closeNameObserver()
+        // Seed from a one-shot read, then keep current with per-seat listeners:
+        // a name edited after joining must reach the other seats without a
+        // roster change or a poll tick. An EMPTY answer is a failed read, not a
+        // known-empty board, so the next tick retries it.
+        val loaded = runCatching { roomNames.names(code) }.getOrDefault(emptyMap())
+        namesForRoster = if (loaded.isEmpty()) null else room.players
+        _state.value = _state.value.copy(
+          playerNames = loaded.filterValues { it != null }.mapValues { it.value.orEmpty() },
+        )
+        nameObserver = runCatching {
+          roomNames.observe(code, room.players) { live ->
+            _state.value = _state.value.copy(playerNames = live)
+          }
+        }.getOrNull()
+      }
       _state.value = _state.value.copy(room = room)
     }
   }
@@ -104,8 +168,14 @@ class RoomViewModel(
       } catch (e: ServiceException) {
         // Best-effort teardown; see the KDoc.
       }
+      closeNameObserver()
       _state.value = RoomUiState()
     }
+  }
+
+  override fun onCleared() {
+    closeNameObserver()
+    super.onCleared()
   }
 
   private fun launch(block: suspend () -> Unit) = viewModelScope.launch { block() }
@@ -119,7 +189,7 @@ class RoomViewModel(
 /**
  * The room screen's view of itself: the code it is sitting at, the room's
  * current state (null while the first load is in flight or once the room is
- * gone), and one busy flag.
+ * gone), one busy flag, and the roster's names.
  */
 data class RoomUiState(
   /** The code the screen was opened with; null once [RoomViewModel.leave] cleared it. */
@@ -127,4 +197,12 @@ data class RoomUiState(
   /** The room, or null before the first load lands / after the room is gone. */
   val room: RoomDoc? = null,
   val busy: Boolean = false,
+  /**
+   * uid -> display name for the room's roster, loaded from the server-side
+   * name source. Immutable snapshot carrying only USABLE names: a seat with
+   * no name (absent profile, blank value, uid-equal) is simply absent, and
+   * the roster renders it as the guest placeholder. Empty until the first
+   * load lands, or while the source is unavailable.
+   */
+  val playerNames: Map<String, String> = emptyMap(),
 )

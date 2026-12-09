@@ -57,6 +57,8 @@
 
   <string name="room_title">القاعدة 🎴</string>
   <string name="room_code">كود القعدة: ⁨%1$s⁩ 🎴</string>
+  <string name="room_copy_code">كوبي</string>
+  <string name="room_code_copied">اتنسخ</string>
   <string name="room_section_players">اللعيبة</string>
   <string name="room_ready">جاهز</string>
   <string name="room_not_ready">مش جاهز</string>
@@ -108,7 +110,7 @@
   <string name="create_game_option_full">بولة كاملة</string>
   <string name="create_game_option_mini">ميني</string>
   <string name="create_game_full_detail">بولة كاملة، ١٨ راوند إلا لو في صعايدة</string>
-  <string name="create_game_mini_detail">تفاصيل البولة الميني</string>
+  <string name="create_game_mini_detail">بولة ميني، ١٠ راوند إلا لو في صعايدة، مرة واحدة بس</string>
   <string name="create_game_option_normal">حسبة عادية</string>
   <string name="create_game_option_classic">كلاسيك</string>
   <string name="create_game_normal_detail">حد الضرب×8</string>
@@ -131,7 +133,8 @@
   <string name="suit_spades">أسبيد</string>
   <string name="suit_sans">سانز</string>
 
-  <string name="splash_tagline">الاستمشان ليه أصول 🎴</string>
+  <!-- Intentional: owner ruling 2026-12-07, the S01 tagline is English-only (no Arabic copy). -->
+  <string name="splash_tagline">SMART BOTS · REAL VOICES</string>
   <string name="login_email">الإيميل</string>
   <string name="login_password">الباسورد</string>
   <string name="login_sign_in">الدخول</string>
@@ -155,6 +158,13 @@
   <string name="profile_signed_in">إنت داخل بحسابك ✅</string>
   <!-- قرار المالك 2026-12-06: جلسات الضيف/المجهول تعرض هذا الاسم. -->
   <string name="guest_name">ضيف</string>
+  <!-- معتمد من المالك 2026-12-09: تعديل الاسم في البروفايل (S03/S75). -->
+  <string name="profile_display_name">اسمك أو لقبك في القعدة</string>
+  <string name="profile_name_hint">٢٠ حرف أو رقم أو مسافة كحد أقصى</string>
+  <string name="profile_save">حفظ التعديلات</string>
+  <string name="profile_saving">بيتحفظ…</string>
+  <string name="profile_saved">اتحفظت التعديلات بنجاح ✅</string>
+  <string name="profile_save_failed">مقدرناش نحفظ. جرّب تاني.</string>
 
   <string name="settings_title">إعدادات اللعبة ⚙️</string>
   <string name="settings_account">الحساب</string>

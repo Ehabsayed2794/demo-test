@@ -55,7 +55,7 @@ data class BotTablePreset(
   companion object {
     /**
      * The source's `SUGGESTED_TABLE`, ported in spirit: a cautious Fox, a
-     * pressing Shark, and a wildcard Master. The lobby's default — a new
+     * pressing Shark, and a wildcard Expert. The lobby's default — a new
      * player lands here, and the spread (one gentle seat, one predator, one
      * wildcard) is the varied table the source tuned it to be.
      */

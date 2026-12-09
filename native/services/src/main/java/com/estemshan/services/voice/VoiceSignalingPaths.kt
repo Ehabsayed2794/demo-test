@@ -9,6 +9,12 @@ package com.estemshan.services.voice
 object VoiceSignalingPaths {
   private val FORBIDDEN = charArrayOf('.', '#', '$', '[', ']', '/')
 
+  /** All seated peers of one room, e.g. for the free-tier name board. */
+  fun peers(roomId: String): String {
+    requireValidKey("roomId", roomId)
+    return "voice/$roomId/peers"
+  }
+
   fun peer(roomId: String, uid: String): String {
     requireValidKey("roomId", roomId)
     requireValidKey("uid", uid)

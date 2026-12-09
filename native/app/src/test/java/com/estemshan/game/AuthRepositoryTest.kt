@@ -69,6 +69,30 @@ private class FakeGooglePort(
   }
 }
 
+/**
+ * players/{uid} in memory: the cold-start label read only needs displayName,
+ * and the rest of the port stays inert so this fake never pretends to be a
+ * match or heartbeat.
+ */
+private class FakePlayerPort(
+  var name: String? = null,
+  var throws: Boolean = false,
+) : com.estemshan.services.PlayerPort {
+  var nameReads: Int = 0
+
+  override suspend fun currentMatchId(uid: String): String? = null
+  override suspend fun setCurrentMatchId(uid: String, matchId: String?) = Unit
+  override suspend fun markActive(uid: String) = Unit
+
+  override suspend fun displayName(uid: String): String? {
+    nameReads++
+    if (throws) throw RuntimeException("profile unreadable")
+    return name
+  }
+
+  override suspend fun setDisplayName(uid: String, name: String): Boolean = true
+}
+
 class AuthRepositoryTest {
 
   @Test
@@ -123,6 +147,75 @@ class AuthRepositoryTest {
   fun checkSessionWithoutPersistedUidStaysSignedOut() = runTest {
     val repo = AuthRepository(FakeBackend(persistedUid = null))
     repo.checkSession()
+    assertEquals(AuthUiState.SignedOut, repo.state.value)
+  }
+
+  // --- Cold-start label: own displayName read through the profile seam ------
+
+  @Test
+  fun checkSessionLoadsSavedDisplayNameThroughTheSeam() = runTest {
+    val repo = AuthRepository(
+      FakeBackend(persistedUid = "uid-kept"),
+      players = { FakePlayerPort(name = "Khaled_X") },
+    )
+    repo.checkSession()
+    assertEquals(AuthUiState.SignedIn("uid-kept", "Khaled_X"), repo.state.value)
+  }
+
+  @Test
+  fun checkSessionFallsBackToUidLabelWhenNameIsMissingBlankOrUid() = runTest {
+    // The uid fallback is what both identity surfaces render as Guest/ضيف;
+    // the point is that a blank or uid-equal stored value is never a name.
+    listOf(null, "", "   ", "uid-kept").forEach { stored ->
+      val repo = AuthRepository(
+        FakeBackend(persistedUid = "uid-kept"),
+        players = { FakePlayerPort(name = stored) },
+      )
+      repo.checkSession()
+      assertEquals("stored=$stored", AuthUiState.SignedIn("uid-kept"), repo.state.value)
+    }
+  }
+
+  @Test
+  fun checkSessionUnreadableProfileIsFailOpen() = runTest {
+    val repo = AuthRepository(
+      FakeBackend(persistedUid = "uid-kept"),
+      players = { FakePlayerPort(throws = true) },
+    )
+    repo.checkSession()
+    assertEquals(AuthUiState.SignedIn("uid-kept"), repo.state.value)
+  }
+
+  @Test
+  fun checkSessionNeverReadsTheProfileWhenSignedOut() = runTest {
+    val players = FakePlayerPort(name = "Sara")
+    val repo = AuthRepository(FakeBackend(persistedUid = null), players = { players })
+    repo.checkSession()
+    assertEquals(0, players.nameReads)
+  }
+
+  @Test
+  fun applyLabelReplacesTheSignedInLabel() = runTest {
+    val repo = AuthRepository(FakeBackend())
+    repo.signInAnonymously()
+    repo.applyLabel("  Khaled_X  ")
+    assertEquals(AuthUiState.SignedIn("uid-anon", "Khaled_X"), repo.state.value)
+  }
+
+  @Test
+  fun applyLabelKeepsUidFallbackForBlankOrUid() = runTest {
+    val repo = AuthRepository(FakeBackend())
+    repo.signInAnonymously()
+    repo.applyLabel("   ")
+    assertEquals(AuthUiState.SignedIn("uid-anon", "uid-anon"), repo.state.value)
+    repo.applyLabel("uid-anon")
+    assertEquals(AuthUiState.SignedIn("uid-anon", "uid-anon"), repo.state.value)
+  }
+
+  @Test
+  fun applyLabelIsNoOpWhenSignedOut() = runTest {
+    val repo = AuthRepository(FakeBackend())
+    repo.applyLabel("Sara")
     assertEquals(AuthUiState.SignedOut, repo.state.value)
   }
 

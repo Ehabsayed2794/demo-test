@@ -49,6 +49,9 @@ const EXPECTED_NAMES = [
   // D6 - the Firestore match-creation seed trigger and the scheduled apply.
   "seedProfilesOnMatchCreated",
   "applyExportedProfileUpdates",
+  // Free-tier room roster names (owner ruling 2026-12-09). The callable is
+  // deliberately NOT deployed; the manifest still tracks the source export.
+  "getRoomPlayerNames",
 ].sort();
 
 let failures = 0;

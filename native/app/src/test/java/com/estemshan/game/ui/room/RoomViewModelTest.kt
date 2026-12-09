@@ -5,6 +5,7 @@ import com.estemshan.engine.MatchMode
 import com.estemshan.engine.ScoringMode
 import com.estemshan.engine.bot.BotPersonality
 import com.estemshan.engine.bot.BotTier
+import com.estemshan.game.data.RoomNamesPort
 import com.estemshan.services.RoomPort
 import com.estemshan.services.model.MatchStartResult
 import com.estemshan.services.model.Reasons
@@ -50,13 +51,20 @@ class RoomViewModelTest {
 
   private val me = "uid-host"
   private val friend = "uid-friend"
+  private val code = "X7K2PQ"
   private lateinit var rooms: FakeRooms
+  private lateinit var names: FakeRoomNames
   private lateinit var vm: RoomViewModel
 
-  private fun openRoom(code: String = "X7K2PQ", players: List<String> = listOf(me, friend)) {
+  private fun openRoom(
+    code: String = this.code,
+    players: List<String> = listOf(me, friend),
+    namesByRoom: Map<String, Map<String, String?>> = emptyMap(),
+  ) {
     rooms = FakeRooms()
     rooms.preseat(code, players)
-    vm = RoomViewModel(rooms)
+    names = FakeRoomNames().apply { byRoom.putAll(namesByRoom) }
+    vm = RoomViewModel(rooms, names)
     vm.open(code)
   }
 
@@ -181,7 +189,7 @@ class RoomViewModelTest {
 
       // A third seat joins directly in the fake between ticks — the only
       // thing a poll exists to see. refresh() is that tick.
-      rooms.joinRoom("X7K2PQ", "uid-late")
+      rooms.joinRoom(code, "uid-late")
       vm.refresh()
       advanceUntilIdle()
 
@@ -195,9 +203,160 @@ class RoomViewModelTest {
     }
   }
 
+  @Test
+  fun openingLoadsTheRosterNames() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X", friend to "Omar_K")))
+      advanceUntilIdle()
+
+      assertEquals(
+        mapOf(me to "Khaled_X", friend to "Omar_K"),
+        vm.state.value.playerNames,
+      )
+      assertEquals("one name load for the initial roster", listOf(code), names.calls)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun aLiveNameChangeUpdatesTheRosterWithoutReloadingTheRoom() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X", friend to "Omar_K")))
+      advanceUntilIdle()
+
+      names.emit(mapOf(me to "Khaled_X", friend to "Omar_New"))
+      advanceUntilIdle()
+
+      assertEquals(
+        mapOf(me to "Khaled_X", friend to "Omar_New"),
+        vm.state.value.playerNames,
+      )
+      assertEquals("no extra one-shot read for a live edit", 1, names.calls.size)
+      assertEquals("no extra room load for a live edit", 1, rooms.loadCalls.get())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun leavingCancelsTheNameObserver() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X")))
+      advanceUntilIdle()
+      vm.leave(me)
+      advanceUntilIdle()
+      assertEquals(1, names.closed.get())
+      assertTrue(vm.state.value.playerNames.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun aPollTickWithTheSameRosterDoesNotReloadTheNames() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X")))
+      advanceUntilIdle()
+      vm.refresh()
+      advanceUntilIdle()
+
+      // The room is polled every tick; the callable is not. A roster that did
+      // not change cannot have new names.
+      assertEquals("two room loads", 2, rooms.loadCalls.get())
+      assertEquals("still one name load", 1, names.calls.size)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun aNewSeatReloadsTheNames() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X")))
+      advanceUntilIdle()
+
+      rooms.joinRoom(code, "uid-late")
+      names.byRoom[code] = mapOf(me to "Khaled_X", "uid-late" to "Noura_A")
+      vm.refresh()
+      advanceUntilIdle()
+
+      assertEquals(2, names.calls.size)
+      assertEquals("Noura_A", vm.state.value.playerNames["uid-late"])
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun aFailedNameLoadIsRetriedOnTheNextTick() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      // First call: the fake answers empty, the shape of a failed callable.
+      openRoom()
+      advanceUntilIdle()
+      assertTrue(vm.state.value.playerNames.isEmpty())
+
+      // The next tick retries because an empty answer was not cached.
+      names.byRoom[code] = mapOf(me to "Khaled_X")
+      vm.refresh()
+      advanceUntilIdle()
+
+      assertEquals(2, names.calls.size)
+      assertEquals("Khaled_X", vm.state.value.playerNames[me])
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun leavingClearsTheNames() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X")))
+      advanceUntilIdle()
+
+      vm.leave(me)
+      advanceUntilIdle()
+
+      assertTrue("the roster names cleared with the room", vm.state.value.playerNames.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
   // ==========================================================================
   //  The stand-in for RoomService
   // ==========================================================================
+
+  /** The free-tier name board, in memory: per room, uid -> name. */
+  private class FakeRoomNames : RoomNamesPort {
+    val byRoom = mutableMapOf<String, Map<String, String?>>()
+    val calls = mutableListOf<String>()
+    var onChange: ((Map<String, String>) -> Unit)? = null
+    val closed = AtomicInteger()
+
+    override suspend fun names(roomId: String): Map<String, String?> {
+      calls += roomId
+      return byRoom[roomId] ?: emptyMap()
+    }
+
+    override fun observe(
+      roomCode: String,
+      uids: List<String>,
+      onChange: (Map<String, String>) -> Unit,
+    ): AutoCloseable {
+      this.onChange = onChange
+      return AutoCloseable { closed.incrementAndGet() }
+    }
+
+    fun emit(names: Map<String, String>) = onChange?.invoke(names)
+  }
 
   /**
    * An in-memory [RoomPort] implementing the room rules RoomService enforces

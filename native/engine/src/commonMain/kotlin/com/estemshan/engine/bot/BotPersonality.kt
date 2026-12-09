@@ -55,11 +55,21 @@ enum class BotPersonality(
   val displayName: String,
   /** One-line flavour text for the UI; no game effect. */
   val blurb: String,
+  /** Owner-approved Egyptian Arabic label; [displayName] remains the English
+   *  source and the fallback for every non-Arabic locale. */
+  val displayNameAr: String,
+  /** Owner-approved Egyptian Arabic flavour text; [blurb] remains the English
+   *  source and the fallback for every non-Arabic locale. */
+  val blurbAr: String,
 ) {
-  BALANCED    ( 0.00, 1.0, 0.3, "Steady",    "Plays it straight. Bids what the hand is worth."),
-  AGGRESSIVE  ( 0.40, 0.6, 0.7, "The Shark", "Bids a touch high, hunts Super Calls, pressures the table."),
-  CONSERVATIVE(-0.50, 1.6, 0.1, "The Fox",   "Underbids for safety and loves a clean Dash."),
-  TRICKSTER   ( 0.15, 1.4, 0.6, "The Joker",  "High variance — unpredictable Dashes and bold calls."),
+  BALANCED    ( 0.00, 1.0, 0.3, "Steady",    "Plays it straight. Bids what the hand is worth.",
+                "الرزين", "لا بيزوّدها ولا يفرّط فيها… يوزن إيده ويطلب على قدّها. مفيش مغامرات مالهاش لازمة."),
+  AGGRESSIVE  ( 0.40, 0.6, 0.7, "The Shark", "Bids a touch high, hunts Super Calls, pressures the table.",
+                "القرش", "بيشمّ ريحة الفرصة من بعيد! يعلي الكول، ويطارد السوبر كول، ويخلّي كل اللي على الترابيزة بيعملوله ألف حساب."),
+  CONSERVATIVE(-0.50, 1.6, 0.1, "The Fox",   "Underbids for safety and loves a clean Dash.",
+                "التعلب", "مش بتاع مخاطرة! يقلّل طلبه ويلعبها على المضمون، ويستنى فرصته يعمل داش نضيف ويخرج منها كسبان."),
+  TRICKSTER   ( 0.15, 1.4, 0.6, "The Joker",  "High variance — unpredictable Dashes and bold calls.",
+                "الجوكر", "محدش عارف هيفكر في إيه! مرة داش تقلب الترابيزة، ومرة كول جريء يخليك تعيد حساباتك كلها. معاه مفيش حاجة مضمونة!"),
   ;
 
   companion object {

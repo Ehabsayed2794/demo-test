@@ -45,6 +45,7 @@ import com.estemshan.engine.MatchMode
 import com.estemshan.engine.ScoringMode
 import com.estemshan.game.R
 import com.estemshan.game.data.AuthUiState
+import com.estemshan.game.data.OnlineServices
 import com.estemshan.game.ui.chooselevel.ChooseLevelScreen
 import com.estemshan.game.ui.chooselevel.ChooseLevelViewModel
 import com.estemshan.game.ui.creategame.CreateGameScreen
@@ -84,6 +85,17 @@ fun EstemshanNav() {
   val vm: LoginViewModel = viewModel()
   val authState by vm.state.collectAsStateWithLifecycle()
   val qvm: QuickMatchViewModel = viewModel()
+
+  val signedIn = authState as? AuthUiState.SignedIn
+  // The name typed in Profile is applied to the same AuthRepository the app
+  // observes, so there is no second cache to go stale. On a restored session
+  // re-seed it from the player's OWN profile; the normalization lives with the
+  // repository seam, not here.
+  LaunchedEffect(signedIn?.uid) {
+    val uid = signedIn?.uid ?: return@LaunchedEffect
+    vm.applySavedName(uid)
+  }
+  val accountLabel = signedIn?.label ?: ""
 
   EstemshanTheme {
     // S27: one app-scoped SoundManager for every screen below (toggle-aware).
@@ -235,8 +247,13 @@ fun EstemshanNav() {
         // guard on it makes a recomposition a no-op instead of a restart. The
         // poll then keys off roomCode in RoomScreen, so it lives and dies with
         // the screen rather than with this destination.
-        LaunchedEffect(roomCode, uid) {
-          if (roomCode != null && uid != null) roomVm.open(roomCode)
+        // The VM owns the free-tier board: it publishes this player's name and
+        // observes the other seats. Passing the identity here keeps that
+        // lifecycle with the room instead of adding a second side-effect.
+        LaunchedEffect(roomCode, uid, accountLabel) {
+          if (roomCode != null && uid != null) {
+            roomVm.open(roomCode, uid, accountLabel)
+          }
         }
         // The room↔match handoff: RoomService.setReady's atomic start lands a
         // matchId on the room document, which every seat's poll then sees.
@@ -269,6 +286,9 @@ fun EstemshanNav() {
               uid?.let { roomVm.leave(it) }
               nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
             },
+            // Part 2 (owner ruling 2026-12-09): the one name this client can
+            // read by rule. Other seats come from the server-side name source.
+            ownName = accountLabel,
             voiceState = voiceState,
             onVoicePermission = {
               if (
@@ -397,15 +417,27 @@ fun EstemshanNav() {
         nav.navigate(Routes.LOBBY) { popUpTo(ONLINE_MATCH_GRAPH) { inclusive = true } }
       }
       composable(Routes.PROFILE) {
+        val uid = signedIn?.uid ?: ""
         ProfileScreen(
-          uid = (authState as? AuthUiState.SignedIn)?.uid ?: "",
-          label = (authState as? AuthUiState.SignedIn)?.label ?: "",
+          uid = uid,
+          label = accountLabel,
+          onSaveName = { name ->
+            if (uid.isEmpty()) {
+              false
+            } else {
+              // The port is best-effort and returns false instead of throwing;
+              // the outer runCatching keeps a broken seam from crashing the UI.
+              runCatching { OnlineServices.players.setDisplayName(uid, name) }
+                .getOrDefault(false)
+                .also { saved -> if (saved) vm.applyLabel(name) }
+            }
+          },
         )
       }
       composable(Routes.SETTINGS) {
         SettingsRoute(
-          uid = (authState as? AuthUiState.SignedIn)?.uid ?: "",
-          label = (authState as? AuthUiState.SignedIn)?.label ?: "",
+          uid = signedIn?.uid ?: "",
+          label = accountLabel,
           onSignOut = {
             vm.signOut()
             nav.navigate(Routes.LOGIN) { popUpTo(Routes.SETTINGS) { inclusive = true } }

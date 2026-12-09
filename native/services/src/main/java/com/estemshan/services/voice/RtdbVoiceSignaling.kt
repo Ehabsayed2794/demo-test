@@ -25,8 +25,13 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) :
     require(signal.isPublishable()) {
       "voice signal needs an sdp and a non-zero updatedAt"
     }
+    // Merge, never replace: the same peer node also carries the free-tier
+    // displayName child written by RoomNameBoardPort, and a voice publish must
+    // not erase another seat's name while a call is starting. No JVM test can
+    // assert this here — the repo ships no Firebase SDK fake by design — so
+    // RtdbVoiceSignalingDeviceTest is the authoritative preservation check.
     database.getReference(VoiceSignalingPaths.peer(roomId, uid))
-      .setValue(signalMap(signal))
+      .updateChildren(signalMap(signal))
       .await()
   }
 

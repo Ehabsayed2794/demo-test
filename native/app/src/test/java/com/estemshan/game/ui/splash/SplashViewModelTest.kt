@@ -53,6 +53,12 @@ private class FakePlayers(
   // S19's heartbeat never fires from the splash — the cadence is owned by the
   // match view model — so the write has no path to exercise here.
   override suspend fun markActive(uid: String) {}
+
+  // The saved-name read/write belongs to Profile and the cold-start label
+  // path; the splash tests inject their own repository fakes for the label.
+  override suspend fun displayName(uid: String): String? = null
+
+  override suspend fun setDisplayName(uid: String, name: String): Boolean = false
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

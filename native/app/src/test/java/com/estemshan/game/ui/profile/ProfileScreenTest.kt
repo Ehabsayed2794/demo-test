@@ -80,6 +80,28 @@ class ProfileScreenTest {
     assertEquals("GU", avatarLetters(profileDisplayLabel("", "abc123def456", guestName)))
   }
 
+  // --- Name field validation: what Save may ever write ---
+
+  @Test
+  fun profileNameAcceptsLettersDigitsAndSpaces() {
+    assertTrue(isValidProfileName("Sara"))
+    assertTrue(isValidProfileName("  Omar 2  "))
+    assertTrue(isValidProfileName("خالد"))
+    assertTrue(isValidProfileName("مُحمد")) // harakat are combining marks, not symbols
+    assertTrue(isValidProfileName("خالد ٢٠٢٦"))
+    assertTrue(isValidProfileName("a".repeat(PROFILE_NAME_MAX_LENGTH)))
+  }
+
+  @Test
+  fun profileNameRejectsBlankSymbolsAndOverLimit() {
+    assertFalse(isValidProfileName(""))
+    assertFalse(isValidProfileName("   "))
+    assertFalse(isValidProfileName("Sara!"))
+    assertFalse(isValidProfileName("a@b"))
+    assertFalse(isValidProfileName("😀"))
+    assertFalse(isValidProfileName("a".repeat(PROFILE_NAME_MAX_LENGTH + 1)))
+  }
+
   // --- String resources: both locales define the guest placeholder ---
 
   @Test
