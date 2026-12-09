@@ -217,7 +217,7 @@
   <string name="suit_sans">Sans</string>
 
   <!-- Splash + Login -->
-  <string name="splash_tagline">Smart bots · Real voices</string>
+  <string name="splash_tagline">SMART BOTS · REAL VOICES</string>
   <string name="login_email">Email</string>
   <string name="login_password">Password</string>
   <string name="login_sign_in">Sign in</string>

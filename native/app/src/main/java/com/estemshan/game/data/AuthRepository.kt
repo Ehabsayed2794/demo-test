@@ -267,7 +267,7 @@ class AuthRepository(
 
   /** A trimmed label that is a real name, or null when blank or the uid. */
   private fun realLabel(label: String?, uid: String): String? =
-    label?.trim()?.takeIf { it.isNotEmpty() && it != uid }
+    RoomNameBoard.usableName(label, uid)
 
   /** The signed-in user, or null when signed out. The source of truth
    *  [checkSession] reads, and the services layer's view of the session. */

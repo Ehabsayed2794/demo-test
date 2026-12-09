@@ -36,6 +36,14 @@ class RoomNameBoardTest {
   }
 
   @Test
+  fun publishableNameAppliesTheProfileLengthLimitAtTheWriteBoundary() {
+    assertEquals("Khaled_X", RoomNameBoard.publishableName("  Khaled_X  "))
+    assertNull(RoomNameBoard.publishableName("   "))
+    assertNull(RoomNameBoard.publishableName("a".repeat(21)))
+    assertEquals("a".repeat(20), RoomNameBoard.publishableName("a".repeat(20)))
+  }
+
+  @Test
   fun parsePeersKeepsOnlyUsableNames() {
     val peers = mapOf<String, Any?>(
       "uid-host" to mapOf("displayName" to "Khaled_X"),

@@ -37,6 +37,19 @@ interface RoomNamesPort {
    * Never throws at this boundary.
    */
   suspend fun publish(roomCode: String, uid: String, name: String) = Unit
+
+  /**
+   * Watch the room's name board and emit the usable names whenever any seat's
+   * name changes. A default no-op keeps the (undeployed) callable
+   * implementation and existing fakes compiling; the free-tier RTDB source
+   * overrides it with one listener per seated uid. The returned handle cancels
+   * every listener; denied/missing children are simply omitted.
+   */
+  fun observe(
+    roomCode: String,
+    uids: List<String>,
+    onChange: (Map<String, String>) -> Unit,
+  ): AutoCloseable = AutoCloseable { }
 }
 
 /**
@@ -88,7 +101,7 @@ object RoomNamesResponse {
     val names = LinkedHashMap<String, String?>()
     for ((key, value) in raw) {
       val uid = (key as? String)?.takeIf { it.isNotBlank() } ?: continue
-      names[uid] = (value as? String)?.trim()?.takeIf { it.isNotEmpty() && it != uid }
+      names[uid] = RoomNameBoard.usableName(value, uid)
     }
     return names
   }

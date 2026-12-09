@@ -27,7 +27,9 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) :
     }
     // Merge, never replace: the same peer node also carries the free-tier
     // displayName child written by RoomNameBoardPort, and a voice publish must
-    // not erase another seat's name while a call is starting.
+    // not erase another seat's name while a call is starting. No JVM test can
+    // assert this here — the repo ships no Firebase SDK fake by design — so
+    // RtdbVoiceSignalingDeviceTest is the authoritative preservation check.
     database.getReference(VoiceSignalingPaths.peer(roomId, uid))
       .updateChildren(signalMap(signal))
       .await()

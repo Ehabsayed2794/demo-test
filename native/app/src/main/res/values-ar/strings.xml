@@ -134,7 +134,7 @@
   <string name="suit_sans">سانز</string>
 
   <!-- Intentional: owner ruling 2026-12-07, the S01 tagline is English-only (no Arabic copy). -->
-  <string name="splash_tagline">Smart bots · Real voices</string>
+  <string name="splash_tagline">SMART BOTS · REAL VOICES</string>
   <string name="login_email">الإيميل</string>
   <string name="login_password">الباسورد</string>
   <string name="login_sign_in">الدخول</string>

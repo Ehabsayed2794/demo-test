@@ -89,12 +89,11 @@ fun EstemshanNav() {
   val signedIn = authState as? AuthUiState.SignedIn
   // The name typed in Profile is applied to the same AuthRepository the app
   // observes, so there is no second cache to go stale. On a restored session
-  // re-seed it from the player's OWN profile (the only one the frozen rules
-  // let us read); when no name was saved, keep the existing account label.
+  // re-seed it from the player's OWN profile; the normalization lives with the
+  // repository seam, not here.
   LaunchedEffect(signedIn?.uid) {
     val uid = signedIn?.uid ?: return@LaunchedEffect
-    val saved = runCatching { OnlineServices.players.displayName(uid) }.getOrNull()
-    if (!saved.isNullOrBlank()) vm.applyLabel(saved)
+    vm.applySavedName(uid)
   }
   val accountLabel = signedIn?.label ?: ""
 
@@ -248,17 +247,12 @@ fun EstemshanNav() {
         // guard on it makes a recomposition a no-op instead of a restart. The
         // poll then keys off roomCode in RoomScreen, so it lives and dies with
         // the screen rather than with this destination.
-        LaunchedEffect(roomCode, uid) {
-          if (roomCode != null && uid != null) roomVm.open(roomCode)
-        }
-        // Free-tier name board: publish this player's own name so the other
-        // seats can read it from Realtime Database. Lazy OnlineServices seam
-        // keeps Firebase untouched until a room is actually open.
+        // The VM owns the free-tier board: it publishes this player's name and
+        // observes the other seats. Passing the identity here keeps that
+        // lifecycle with the room instead of adding a second side-effect.
         LaunchedEffect(roomCode, uid, accountLabel) {
-          val code = roomCode
-          val me = uid
-          if (code != null && me != null && accountLabel.isNotBlank()) {
-            runCatching { OnlineServices.roomNames.publish(code, me, accountLabel) }
+          if (roomCode != null && uid != null) {
+            roomVm.open(roomCode, uid, accountLabel)
           }
         }
         // The room↔match handoff: RoomService.setReady's atomic start lands a

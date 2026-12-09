@@ -221,6 +221,42 @@ class RoomViewModelTest {
   }
 
   @Test
+  fun aLiveNameChangeUpdatesTheRosterWithoutReloadingTheRoom() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X", friend to "Omar_K")))
+      advanceUntilIdle()
+
+      names.emit(mapOf(me to "Khaled_X", friend to "Omar_New"))
+      advanceUntilIdle()
+
+      assertEquals(
+        mapOf(me to "Khaled_X", friend to "Omar_New"),
+        vm.state.value.playerNames,
+      )
+      assertEquals("no extra one-shot read for a live edit", 1, names.calls.size)
+      assertEquals("no extra room load for a live edit", 1, rooms.loadCalls.get())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun leavingCancelsTheNameObserver() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    try {
+      openRoom(namesByRoom = mapOf(code to mapOf(me to "Khaled_X")))
+      advanceUntilIdle()
+      vm.leave(me)
+      advanceUntilIdle()
+      assertEquals(1, names.closed.get())
+      assertTrue(vm.state.value.playerNames.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
   fun aPollTickWithTheSameRosterDoesNotReloadTheNames() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     try {
@@ -298,15 +334,28 @@ class RoomViewModelTest {
   //  The stand-in for RoomService
   // ==========================================================================
 
-  /** The server-side name source, in memory: per room, uid -> name. */
+  /** The free-tier name board, in memory: per room, uid -> name. */
   private class FakeRoomNames : RoomNamesPort {
     val byRoom = mutableMapOf<String, Map<String, String?>>()
     val calls = mutableListOf<String>()
+    var onChange: ((Map<String, String>) -> Unit)? = null
+    val closed = AtomicInteger()
 
     override suspend fun names(roomId: String): Map<String, String?> {
       calls += roomId
       return byRoom[roomId] ?: emptyMap()
     }
+
+    override fun observe(
+      roomCode: String,
+      uids: List<String>,
+      onChange: (Map<String, String>) -> Unit,
+    ): AutoCloseable {
+      this.onChange = onChange
+      return AutoCloseable { closed.incrementAndGet() }
+    }
+
+    fun emit(names: Map<String, String>) = onChange?.invoke(names)
   }
 
   /**
