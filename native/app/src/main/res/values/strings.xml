@@ -73,6 +73,9 @@
   <string name="room_title">Room</string>
   <!-- The shareable code, read aloud or copied by hand; %1$s is the code. -->
   <string name="room_code">Room code: %1$s</string>
+  <!-- Copy action next to the code (S06 dialog + S08 code card). The toast wording is a PROPOSAL awaiting owner confirmation. -->
+  <string name="room_copy_code">Copy code</string>
+  <string name="room_code_copied">Copied</string>
   <string name="room_section_players">Players</string>
   <!-- A seat that is ready to start. -->
   <string name="room_ready">Ready</string>
@@ -214,7 +217,7 @@
   <string name="suit_sans">Sans</string>
 
   <!-- Splash + Login -->
-  <string name="splash_tagline">Estimation card game</string>
+  <string name="splash_tagline">Smart bots · Real voices</string>
   <string name="login_email">Email</string>
   <string name="login_password">Password</string>
   <string name="login_sign_in">Sign in</string>
@@ -240,6 +243,13 @@
   <string name="profile_signed_in">Signed in</string>
   <!-- Owner decision 2026-12-06: guest/anonymous sessions display this name. -->
   <string name="guest_name">Guest</string>
+  <!-- Owner-approved 2026-12-09: profile name editing (S03/S75). -->
+  <string name="profile_display_name">Display name</string>
+  <string name="profile_name_hint">Up to 20 letters, numbers or spaces</string>
+  <string name="profile_save">Save</string>
+  <string name="profile_saving">Saving…</string>
+  <string name="profile_saved">Saved</string>
+  <string name="profile_save_failed">Couldn\'t save. Try again.</string>
 
   <!-- Settings -->
   <string name="settings_title">Settings</string>

@@ -797,5 +797,9 @@ class SeatReclaimPollTest {
     }
 
     override suspend fun markActive(uid: String) = Unit
+
+    override suspend fun displayName(uid: String): String? = null
+
+    override suspend fun setDisplayName(uid: String, name: String): Boolean = false
   }
 }

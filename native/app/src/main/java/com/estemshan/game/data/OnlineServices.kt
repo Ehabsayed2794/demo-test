@@ -137,6 +137,16 @@ object OnlineServices {
   }
 
   /**
+   * S08 roster's name source (owner ruling 2026-12-09): the FREE Realtime
+   * Database name board. `players/{uid}` is owner-read-only and Cloud
+   * Functions requires Blaze, but `database.rules.json` already lets a player
+   * write only their own `voice/{code}/peers/{uid}/displayName` and every
+   * signed-in player read the whole board. No rules change and no deploy.
+   * The undeployed callable seam is kept in source but is not used here.
+   */
+  val roomNames: RoomNamesPort by lazy { RtdbRoomNames(FirebaseModule.database) }
+
+  /**
    * The settlement seam — the `settleMatch` callable (RD12/RD13), the once-
    * only authority a completed RANKED match's RP movement comes from. Lazy
    * for the same reason as [timeouts]: it reads [FirebaseModule.functions],

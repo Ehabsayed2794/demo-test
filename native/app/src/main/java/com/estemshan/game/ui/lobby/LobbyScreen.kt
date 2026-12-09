@@ -1,5 +1,9 @@
 package com.estemshan.game.ui.lobby
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -235,6 +240,7 @@ private fun HintText(text: String) {
  */
 @Composable
 private fun CreatedRoomDialog(code: String, busy: Boolean, onDismiss: () -> Unit) {
+  val context = LocalContext.current
   AlertDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     confirmButton = {
@@ -258,9 +264,25 @@ private fun CreatedRoomDialog(code: String, busy: Boolean, onDismiss: () -> Unit
           textAlign = TextAlign.Center,
           modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+          onClick = { copyRoomCode(context, code) },
+          modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.room_copy_code)) }
       }
     },
   )
+}
+
+/**
+ * Puts exactly [code] on the clipboard and confirms with a short toast. Shared
+ * by the created-room dialog and the Room screen's code card so both copy the
+ * same value the same way; it never generates or alters a code.
+ */
+internal fun copyRoomCode(context: Context, code: String) {
+  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+  clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.room_copy_code), code))
+  Toast.makeText(context, context.getString(R.string.room_code_copied), Toast.LENGTH_SHORT).show()
 }
 
 /**

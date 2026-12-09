@@ -313,6 +313,11 @@ class LobbyViewModelTest {
 
     // S19's heartbeat is owned by the match view model, not the lobby.
     override suspend fun markActive(uid: String) {}
+
+    // The lobby never reads or writes the profile name.
+    override suspend fun displayName(uid: String): String? = null
+
+    override suspend fun setDisplayName(uid: String, name: String): Boolean = false
   }
 
   private class FakeRooms : RoomPort {

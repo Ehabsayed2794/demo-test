@@ -62,15 +62,25 @@ enum class BotTier(
    *  tier's numbers above actually do, so the blurb and the behaviour cannot
    *  drift apart — and never claims the deferred Monte-Carlo path. */
   val blurb: String,
+  /** Owner-approved Egyptian Arabic label; [displayName] remains the English
+   *  source and the fallback for every non-Arabic locale. */
+  val displayNameAr: String,
+  /** Owner-approved Egyptian Arabic flavour text; [blurb] remains the English
+   *  source and the fallback for every non-Arabic locale. */
+  val blurbAr: String,
 ) {
   EASY  (0.25, 0.30, 1.20, canDash = false, countsCards = false, modelsOpponents = false, usesSimulation = false,
-         "Beginner", "Misplays often and under-values shape. A patient opponent."),
+         "Easy", "Misplays often and under-values shape. A patient opponent.",
+         "غلبان", "لسه بيتعلم اللعبة! بيضحك عليه، ومش دايمًا بيعرف يقدّر قوة إيده. العب معاه براحتك، مش هيضغط عليك كتير."),
   MEDIUM(0.10, 0.70, 0.60, canDash = true,  countsCards = false, modelsOpponents = false, usesSimulation = false,
-         "Regular", "Steady bidding with the occasional slip. Knows when to Dash."),
+         "Medium", "Steady bidding with the occasional slip. Knows when to Dash.",
+         "عادى", "بيلعب على قد إيده، وطلباته غالبًا في مكانها. بس ساعات تركيزه يخونه… وعارف إمتى يطلب داش!"),
   HARD  (0.03, 1.00, 0.20, canDash = true,  countsCards = true,  modelsOpponents = true,  usesSimulation = false,
-         "Veteran", "Counts your cards and reads the table. Punishes a mistake."),
+         "Hard", "Counts your cards and reads the table. Punishes a mistake.",
+         "خبير", "عينُه على كل ورقة نزلت، وبيقرأ لعبك. غلطة صغيرة منك؟ هيعرف يستغلها ويقلبها عليك!"),
   EXPERT(0.00, 1.00, 0.00, canDash = true,  countsCards = true,  modelsOpponents = true,  usesSimulation = true,
-         "Master", "Near-flawless play. The toughest seat in the room."),
+         "Expert", "Near-flawless play. The toughest seat in the room.",
+         "معلم", "تقيل القعدة! كل ورقة بحساب، وكل كول في مكانه. لعبه شبه كامل، وصعب تكسبه غير لو لعبت من غير غلطة!"),
   ;
 
   companion object {

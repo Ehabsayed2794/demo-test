@@ -3,7 +3,9 @@ package com.estemshan.services
 import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,5 +88,53 @@ class PlayerServiceTest {
       mergeOwnProfile = { _, _ -> error("offline") },
     )
     offline.setCurrentMatchId("uid-a", null)
+  }
+
+  // --- displayName: the one profile name a client may read and write --------
+
+  @Test
+  fun setDisplayName_mergesOnlyTheTrimmedName() = runTest {
+    assertTrue(service.setDisplayName("uid-a", "  Khaled_X  "))
+
+    val (uid, fields) = writes.single()
+    assertEquals("one write, for the player's own uid", "uid-a", uid)
+    assertEquals(
+      "the name write carries displayName and nothing else — there is nothing " +
+        "in the payload that could clobber a protected field or erase another one",
+      mapOf<String, Any?>("displayName" to "Khaled_X"), fields,
+    )
+  }
+
+  @Test
+  fun setDisplayName_guardsBlankUidAndBlankName() = runTest {
+    assertFalse(service.setDisplayName("", "Sara"))
+    assertFalse(service.setDisplayName("uid-a", ""))
+    assertFalse(service.setDisplayName("uid-a", "   "))
+    assertEquals("a guarded write never reaches Firestore", 0, writes.size)
+  }
+
+  @Test
+  fun setDisplayName_failedWriteReturnsFalseAndNeverThrows() = runTest {
+    val offline = PlayerService(
+      profileRef = { error("unused") },
+      mergeOwnProfile = { _, _ -> error("offline") },
+    )
+    assertFalse("the caller gets a failed result, not an exception",
+      offline.setDisplayName("uid-a", "Sara"),
+    )
+  }
+
+  @Test
+  fun displayName_emptyUidReadsNothing() = runTest {
+    assertNull(service.displayName(""))
+  }
+
+  @Test
+  fun displayName_unreadableProfileIsNullNeverThrows() = runTest {
+    val broken = PlayerService(
+      profileRef = { error("offline") },
+      mergeOwnProfile = { _, _ -> },
+    )
+    assertNull(broken.displayName("uid-a"))
   }
 }

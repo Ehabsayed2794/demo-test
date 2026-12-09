@@ -17,7 +17,9 @@ import kotlinx.coroutines.tasks.await
  * cold start reads it to drop the player straight back into the match they
  * were in; [PlayerService.setCurrentMatchId] is the mirror MatchService's
  * startMatch holds (its own profileMatchSync hook) so the two can never
- * disagree about which match a player is in.
+ * disagree about which match a player is in. Profile naming consumes
+ * [displayName]: the player types their own name and the cold-start label
+ * reads it back.
  *
  * Layering (docs/specs/02-engine-api.md §6):
  *   UI → PlayerPort → PlayerService → Firestore
@@ -49,12 +51,32 @@ interface PlayerPort {
    * turned into a presence read, and nothing here promises one.
    */
   suspend fun markActive(uid: String)
+
+  /**
+   * The player's OWN saved display name, or null when there is none.
+   * Null/blank-safe by contract: a blank uid, a missing profile, a blank
+   * stored value and an unreadable document all resolve to null — never an
+   * exception, and never the uid. Only the owner may read players/{uid}
+   * (frozen rules), so this is the one profile this can ever answer for.
+   */
+  suspend fun displayName(uid: String): String?
+
+  /**
+   * Persist the player's OWN display name onto players/{uid}. The write is a
+   * MERGE of `displayName` and nothing else, so the protected fields (coins,
+   * gems, rank, rp, wins, streak, level, accountType, email, createdAt) can
+   * never be touched and no other field is erased. Returns true when the
+   * merge completed, false when it was guarded (blank uid or blank name) or
+   * failed; never throws.
+   */
+  suspend fun setDisplayName(uid: String, name: String): Boolean
 }
 
 /**
  * The authoritative implementation over Firestore. Writes only the fields the
- * match lifecycle and the heartbeat own (currentMatchId + lastSeenAt); a read
- * returns null for anything other than a real, round-tripped id.
+ * match lifecycle, the heartbeat and profile naming own (currentMatchId +
+ * lastSeenAt + displayName); a read returns null for anything other than a
+ * real, round-tripped value.
  */
 class PlayerService(
   /**
@@ -115,8 +137,35 @@ class PlayerService(
     // Best-effort by contract: a dropped tick never fails the match.
   }
 
+  override suspend fun displayName(uid: String): String? {
+    if (uid.isEmpty()) return null
+    return try {
+      val snap = profileRef(uid).getBlocking()
+      if (!snap.exists()) return null
+      // A stray type or a blank string is "no name", never a crash and never
+      // the uid: the caller falls back to the guest placeholder.
+      (snap.data?.get(FIELD_DISPLAY_NAME) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    } catch (e: Throwable) {
+      null
+    }
+  }
+
+  override suspend fun setDisplayName(uid: String, name: String): Boolean {
+    val trimmed = name.trim()
+    // Both guards are deliberate: an empty uid has no document to write, and
+    // a blank name would ERASE the stored name (a merge with "" is a write of
+    // ""), including replacing the guest placeholder with nothing.
+    if (uid.isEmpty() || trimmed.isEmpty()) return false
+    return runCatching {
+      // displayName and NOTHING ELSE, merged: the profile's other fields
+      // (whitelisted or protected) are untouched by construction.
+      mergeOwnProfile(uid, mapOf(FIELD_DISPLAY_NAME to trimmed))
+    }.isSuccess
+  }
+
   private companion object {
     const val FIELD_CURRENT_MATCH_ID = "currentMatchId"
     const val FIELD_LAST_SEEN_AT = "lastSeenAt"
+    const val FIELD_DISPLAY_NAME = "displayName"
   }
 }

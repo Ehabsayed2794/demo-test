@@ -29,6 +29,8 @@ import com.estemshan.engine.ScoringMode
 import com.estemshan.engine.bot.BotPersonality
 import com.estemshan.engine.bot.BotTier
 import com.estemshan.game.R
+import com.estemshan.game.ui.bot.displayBlurb
+import com.estemshan.game.ui.bot.displayLabel
 import com.estemshan.game.ui.theme.EstemshanTheme
 
 /**
@@ -144,7 +146,7 @@ fun CreateGameScreen(
         PickerRow(
           options = BotTier.entries,
           selected = state.botTier,
-          labelFor = { it.displayName },
+          labelFor = { it.displayLabel() },
           onSelect = onBotTier,
         )
       }
@@ -157,8 +159,8 @@ fun CreateGameScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               for (personality in row) {
                 LabeledOption(
-                  name = personality.displayName,
-                  detail = personality.blurb,
+                  name = personality.displayLabel(),
+                  detail = personality.displayBlurb(),
                   selected = state.botPersonality == personality,
                   modifier = Modifier.weight(1f),
                   onClick = { onBotPersonality(personality) },

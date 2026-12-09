@@ -32,5 +32,8 @@ class LoginViewModel(
     viewModelScope.launch { repo.signInWithGoogle() }
   }
 
+  /** Apply the name typed in Profile to the same state the whole app observes. */
+  fun applyLabel(label: String) = repo.applyLabel(label)
+
   fun signOut() = repo.signOut()
 }

@@ -3,6 +3,7 @@ package com.estemshan.game.ui.room
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.estemshan.game.data.OnlineServices
+import com.estemshan.game.data.RoomNamesPort
 import com.estemshan.services.RoomPort
 import com.estemshan.services.model.RoomDoc
 import com.estemshan.services.model.ServiceException
@@ -37,10 +38,20 @@ import kotlinx.coroutines.launch
  */
 class RoomViewModel(
   private val rooms: RoomPort = OnlineServices.rooms,
+  private val roomNames: RoomNamesPort = OnlineServices.roomNames,
 ) : ViewModel() {
 
   private val _state = MutableStateFlow(RoomUiState())
   val state: StateFlow<RoomUiState> = _state.asStateFlow()
+
+  /**
+   * The roster the names currently in [RoomUiState.playerNames] belong to, or
+   * null when they must be loaded. Names come from the FREE Realtime Database
+   * board, not the undeployed callable. The poll runs every 4 s; the names only
+   * change when the players do, so one board read per roster change is enough.
+   * A failed/empty read is not recorded, so the next tick retries it.
+   */
+  private var namesFor: List<String>? = null
 
   /**
    * Take the screen for [code]: load the room once. Re-entrant by design —
@@ -49,16 +60,33 @@ class RoomViewModel(
    */
   fun open(code: String) {
     if (_state.value.roomCode == code) return
+    namesFor = null
     _state.value = RoomUiState(roomCode = code)
     refresh()
   }
 
-  /** One poll tick: re-read the room. Stops itself if the room is gone. */
+  /** One poll tick: re-read the room (and its names when the roster changed).
+   *  Stops itself if the room is gone. */
   fun refresh() {
     val code = _state.value.roomCode ?: return
     launch {
       val room = rooms.loadRoom(code)
-      _state.value = _state.value.copy(room = room)
+      if (room == null) {
+        namesFor = null
+        _state.value = _state.value.copy(room = null, playerNames = emptyMap())
+        return@launch
+      }
+      val rosterNames = if (room.players == namesFor) {
+        _state.value.playerNames
+      } else {
+        val loaded = roomNames.names(code)
+        // A non-empty answer is cached even when every name is null: the
+        // roster is known, and retrying cannot invent a name. An empty answer
+        // is the failed-call shape and is retried next tick.
+        if (loaded.isNotEmpty()) namesFor = room.players
+        loaded.filterValues { it != null }.mapValues { it.value.orEmpty() }
+      }
+      _state.value = _state.value.copy(room = room, playerNames = rosterNames)
     }
   }
 
@@ -104,6 +132,7 @@ class RoomViewModel(
       } catch (e: ServiceException) {
         // Best-effort teardown; see the KDoc.
       }
+      namesFor = null
       _state.value = RoomUiState()
     }
   }
@@ -119,7 +148,7 @@ class RoomViewModel(
 /**
  * The room screen's view of itself: the code it is sitting at, the room's
  * current state (null while the first load is in flight or once the room is
- * gone), and one busy flag.
+ * gone), one busy flag, and the roster's names.
  */
 data class RoomUiState(
   /** The code the screen was opened with; null once [RoomViewModel.leave] cleared it. */
@@ -127,4 +156,12 @@ data class RoomUiState(
   /** The room, or null before the first load lands / after the room is gone. */
   val room: RoomDoc? = null,
   val busy: Boolean = false,
+  /**
+   * uid -> display name for the room's roster, loaded from the server-side
+   * name source. Immutable snapshot carrying only USABLE names: a seat with
+   * no name (absent profile, blank value, uid-equal) is simply absent, and
+   * the roster renders it as the guest placeholder. Empty until the first
+   * load lands, or while the source is unavailable.
+   */
+  val playerNames: Map<String, String> = emptyMap(),
 )

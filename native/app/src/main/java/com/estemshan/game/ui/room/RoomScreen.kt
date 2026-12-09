@@ -27,11 +27,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.estemshan.game.R
+import com.estemshan.game.ui.lobby.copyRoomCode
 import com.estemshan.game.ui.theme.EstemshanTheme
 import com.estemshan.services.model.RoomDoc
 import kotlinx.coroutines.delay
@@ -59,11 +61,13 @@ fun RoomScreen(
   onRefresh: () -> Unit,
   onToggleReady: () -> Unit,
   onLeave: () -> Unit,
+  ownName: String? = null,
   voiceState: RoomVoiceUiState = RoomVoiceUiState.Idle,
   onVoicePermission: () -> Unit = {},
   onPushToTalk: (Boolean) -> Unit = {},
 ) {
   val room = state.room
+  val guestName = stringResource(R.string.guest_name)
 
   // The poll. Keyed on the code so it dies the moment the room clears —
   // [RoomViewModel.leave] sets roomCode null and this effect cancels, so a
@@ -121,7 +125,13 @@ fun RoomScreen(
       item { SectionLabel(stringResource(R.string.room_section_players)) }
       items(room.players, key = { it }) { player ->
         PlayerRow(
-          playerId = player,
+          label = resolveSeatLabel(
+            uid = player,
+            currentUid = uid,
+            ownName = ownName,
+            otherNames = state.playerNames,
+            guestName = guestName,
+          ),
           isReady = room.isReady(player),
           isHost = room.creator == player,
           isYou = uid != null && uid == player,
@@ -185,6 +195,7 @@ fun RoomScreen(
  */
 @Composable
 private fun CodeCard(code: String) {
+  val context = LocalContext.current
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = Modifier.fillMaxWidth(),
@@ -197,18 +208,25 @@ private fun CodeCard(code: String) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
       )
+      Spacer(Modifier.height(8.dp))
+      OutlinedButton(
+        onClick = { copyRoomCode(context, code) },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text(stringResource(R.string.room_copy_code)) }
     }
   }
 }
 
 /**
- * One seat: who it is, whether they are ready, and whether they own the
- * room. The badge set is derived from the room doc rather than carried, so a
- * poll tick re-renders the row from the same source the toggle wrote to.
+ * One seat: the name it renders, whether they are ready, and whether they own
+ * the room. [label] is already resolved by [resolveSeatLabel] at the call site
+ * (the uid-based identity checks stay there); this row never sees a raw uid.
+ * The badge set is derived from the room doc rather than carried, so a poll
+ * tick re-renders the row from the same source the toggle wrote to.
  */
 @Composable
 private fun PlayerRow(
-  playerId: String,
+  label: String,
   isReady: Boolean,
   isHost: Boolean,
   isYou: Boolean,
@@ -224,7 +242,7 @@ private fun PlayerRow(
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-          playerId,
+          label,
           style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurface,
         )

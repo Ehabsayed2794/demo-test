@@ -12,6 +12,7 @@ import com.estemshan.engine.Dealer
 import com.estemshan.functions.AccountDeletion
 import com.estemshan.functions.AdminAccountDeletionDb
 import com.estemshan.functions.AdminDisconnectVoteDb
+import com.estemshan.functions.AdminRoomNamesDb
 import com.estemshan.functions.AdminSettlementDb
 import com.estemshan.functions.AdminTimeoutDb
 import com.estemshan.functions.AuthorityError
@@ -24,6 +25,7 @@ import com.estemshan.functions.reclaimOnce
 import com.estemshan.functions.resolveDisconnectOnce
 import com.estemshan.functions.resolveTimeoutOnce
 import com.estemshan.functions.restoreDisconnectOnce
+import com.estemshan.functions.roomNamesOnce
 import com.estemshan.functions.settleOnce
 import com.estemshan.functions.toPlain
 import kotlinx.coroutines.CoroutineScope
@@ -234,6 +236,22 @@ val deleteAccount = onCall { request ->
       },
     )
   }
+}
+
+/**
+ * Part 2 of the profile-name story (owner ruling 2026-12-09) - the S08
+ * waiting-room roster's name source. `players/{uid}` is owner-read-only and
+ * `rooms/{id}` has no names field, so a client can read only its own name;
+ * this callable uses the Admin SDK to answer for the room's other seats. It
+ * requires the caller to be seated in the room, reads only `rooms/{roomId}`
+ * and the roster's `players/{uid}` documents, writes nothing, and returns
+ * `{ ok, names: { uid -> displayName? } }`. Deployment is a separate owner
+ * decision - this export is not deployed by the build.
+ */
+@JsExport
+@JsName("getRoomPlayerNames")
+val getRoomPlayerNames = onCall { request ->
+  SettleScope.promise { toPlain(roomNamesOnce(AdminRoomNamesDb(), request)) }
 }
 
 /**

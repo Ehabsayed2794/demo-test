@@ -6,6 +6,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.estemshan.game.BuildConfig
+import com.estemshan.services.PlayerPort
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
@@ -148,6 +149,14 @@ class FirebaseAuthBackend(
 class AuthRepository(
   private val backend: AuthBackend,
   private val googleCredential: GoogleCredentialPort = DefaultGoogleCredentialPort,
+  /**
+   * The player-profile seam the cold-start label read goes through. A
+   * provider, not an instance, for the same reason [DefaultGoogleCredentialPort]
+   * resolves Firebase lazily: constructing this repository in a JVM test must
+   * never touch Firebase. The production default is the app's one
+   * [OnlineServices.players], and the read itself is fail-open.
+   */
+  private val players: () -> PlayerPort = { OnlineServices.players },
 ) {
 
   private val _state = MutableStateFlow<AuthUiState>(AuthUiState.SignedOut)
@@ -222,11 +231,43 @@ class AuthRepository(
     _state.value = AuthUiState.SignedOut
   }
 
-  /** Splash entry: restore a persisted session, if the backend holds one. */
-  fun checkSession() {
+  /**
+   * Splash entry: restore a persisted session, if the backend holds one.
+   *
+   * Also resolves the player's OWN saved display name through the profile
+   * seam, so a name typed in Profile survives a cold start instead of being
+   * lost with the in-memory state. A missing or unreadable profile is not an
+   * error: the uid fallback stays in place, and every identity surface renders
+   * that as the guest placeholder ("Guest" / "ضيف") — never the uid.
+   */
+  suspend fun checkSession() {
     val uid = backend.currentUid()
-    _state.value = if (uid != null) AuthUiState.SignedIn(uid) else AuthUiState.SignedOut
+    if (uid == null) {
+      _state.value = AuthUiState.SignedOut
+      return
+    }
+    _state.value = AuthUiState.SignedIn(uid)
+    applyLabel(ownName(uid) ?: uid)
   }
+
+  /**
+   * Replace the signed-in display label in memory (the cold-start read above).
+   * Pure state update: a no-op when signed out, and a blank or uid-equal
+   * [label] keeps the uid fallback the UI resolves to the guest placeholder
+   * rather than presenting it as a name.
+   */
+  fun applyLabel(label: String) {
+    val current = _state.value as? AuthUiState.SignedIn ?: return
+    _state.value = current.copy(label = realLabel(label, current.uid) ?: current.uid)
+  }
+
+  /** The saved name, or null when absent/blank/uid-equal/unreadable. */
+  private suspend fun ownName(uid: String): String? =
+    runCatching { players().displayName(uid) }.getOrNull()?.let { realLabel(it, uid) }
+
+  /** A trimmed label that is a real name, or null when blank or the uid. */
+  private fun realLabel(label: String?, uid: String): String? =
+    label?.trim()?.takeIf { it.isNotEmpty() && it != uid }
 
   /** The signed-in user, or null when signed out. The source of truth
    *  [checkSession] reads, and the services layer's view of the session. */

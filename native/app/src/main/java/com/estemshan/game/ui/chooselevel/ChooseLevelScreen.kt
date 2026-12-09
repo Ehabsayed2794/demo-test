@@ -33,6 +33,8 @@ import com.estemshan.engine.bot.BotPersonality
 import com.estemshan.engine.bot.BotTier
 import com.estemshan.game.R
 import com.estemshan.game.ui.bot.BotTablePreset
+import com.estemshan.game.ui.bot.displayBlurb
+import com.estemshan.game.ui.bot.displayLabel
 import com.estemshan.game.ui.theme.EstemshanTheme
 
 /**
@@ -67,11 +69,12 @@ data class ChooseLevelUiState(
  * lands here; the default quick-match entry stays human-only and never routes
  * through it.
  *
- * Tier and personality text is read straight off the engine enums'
- * `displayName` / `blurb`, so the screen can never show a bot the engine no
- * longer backs. Only structural text (titles, section headers, the CTA) goes
- * through [stringResource] — the app's first string resources, sized for a
- * `values-ar` sibling to translate later without touching Kotlin.
+ * Tier and personality text is read from the engine enums' own
+ * `displayName` / `blurb` and their Arabic siblings, so the screen can never
+ * show a bot the engine no longer backs. Only structural text (titles,
+ * section headers, the CTA) goes through [stringResource] — the app's first
+ * string resources, sized for a `values-ar` sibling to translate later
+ * without touching Kotlin.
  */
 @Composable
 fun ChooseLevelScreen(
@@ -223,18 +226,18 @@ private fun OpponentCard(
         label = stringResource(R.string.choose_level_skill),
         options = BotTier.entries,
         selected = opponent.tier,
-        labelFor = { it.displayName },
+        labelFor = { it.displayLabel() },
         onSelect = onTierSelected,
       )
-      Text(opponent.tier.blurb, style = MaterialTheme.typography.bodyMedium)
+      Text(opponent.tier.displayBlurb(), style = MaterialTheme.typography.bodyMedium)
       PickerRow(
         label = stringResource(R.string.choose_level_style),
         options = BotPersonality.entries,
         selected = opponent.personality,
-        labelFor = { it.displayName },
+        labelFor = { it.displayLabel() },
         onSelect = onPersonalitySelected,
       )
-      Text(opponent.personality.blurb, style = MaterialTheme.typography.bodyMedium)
+      Text(opponent.personality.displayBlurb(), style = MaterialTheme.typography.bodyMedium)
     }
   }
 }
@@ -246,7 +249,7 @@ private fun <T> PickerRow(
   label: String,
   options: Collection<T>,
   selected: T,
-  labelFor: (T) -> String,
+  labelFor: @Composable (T) -> String,
   onSelect: (T) -> Unit,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
