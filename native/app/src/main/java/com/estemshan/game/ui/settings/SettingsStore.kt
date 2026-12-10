@@ -10,6 +10,9 @@ import android.content.Context
  */
 interface SettingsStore {
   var soundEnabled: Boolean
+
+  /** The player's chosen hand suit order (display only; see [HandSuitOrderPreset]). */
+  var suitOrderPreset: HandSuitOrderPreset
 }
 
 class PrefsSettingsStore(context: Context) : SettingsStore {
@@ -21,8 +24,15 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
       prefs.edit().putBoolean(KEY_SOUND, value).apply()
     }
 
+  override var suitOrderPreset: HandSuitOrderPreset
+    get() = HandSuitOrderPreset.fromStored(prefs.getString(KEY_SUIT_ORDER, null))
+    set(value) {
+      prefs.edit().putString(KEY_SUIT_ORDER, value.name).apply()
+    }
+
   companion object {
     const val PREFS = "estemshan_settings"
     const val KEY_SOUND = "sound_enabled"
+    const val KEY_SUIT_ORDER = "suit_order_preset"
   }
 }

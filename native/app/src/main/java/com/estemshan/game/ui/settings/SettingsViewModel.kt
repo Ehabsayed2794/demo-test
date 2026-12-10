@@ -23,6 +23,14 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
     _soundEnabled.value = enabled
   }
 
+  private val _suitOrderPreset = MutableStateFlow(store.suitOrderPreset)
+  val suitOrderPreset: StateFlow<HandSuitOrderPreset> = _suitOrderPreset.asStateFlow()
+
+  fun setSuitOrderPreset(preset: HandSuitOrderPreset) {
+    store.suitOrderPreset = preset
+    _suitOrderPreset.value = preset
+  }
+
   companion object {
     fun factory(context: Context): ViewModelProvider.Factory = viewModelFactory {
       initializer {

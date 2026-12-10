@@ -32,10 +32,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,8 @@ import com.estemshan.engine.isLegal
 import com.estemshan.engine.resolveTrick
 import com.estemshan.game.R
 import com.estemshan.game.ui.bidding.suitNameRes
+import com.estemshan.game.ui.settings.PrefsSettingsStore
+import com.estemshan.game.ui.settings.sortHandForDisplay
 import com.estemshan.game.ui.sound.LocalSfx
 import com.estemshan.game.ui.theme.EstemshanMotion
 import com.estemshan.game.ui.theme.EstemshanTheme
@@ -298,7 +302,14 @@ private fun PlayedCard(play: Play, isWinner: Boolean, dimForSweep: Boolean = fal
 
 @Composable
 private fun HandRow(state: TableState, seat: String, onPlay: ((String, EngineCard) -> Unit)?) {
-  val hand = state.cfg.hands[seat].orEmpty()
+  // Display-only suit order from Settings (owner decision 2026-12-10): the
+  // engine deal/order is untouched; only this rendering re-sorts. Opponent
+  // hands render as counts, so this only ever affects the local player.
+  val context = LocalContext.current
+  val suitOrder = remember(context) {
+    PrefsSettingsStore(context.applicationContext).suitOrderPreset
+  }
+  val hand = sortHandForDisplay(state.cfg.hands[seat].orEmpty(), suitOrder)
   LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     items(hand, key = { it.id }) { card ->
       val legal = isLegal(state, seat, card)
