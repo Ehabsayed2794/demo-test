@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -121,10 +123,17 @@ fun EstemshanNav() {
       composable(Routes.SPLASH) {
         val splashVm: SplashViewModel = viewModel()
         val ready by splashVm.ready.collectAsStateWithLifecycle()
+        // Brand moment: the redesigned splash animation runs a fixed
+        // 5.2s timeline (matching the reference). Hold navigation until
+        // that timeline has played, but never add time beyond it when
+        // the session restore itself is the slower half.
+        val splashStartMs = remember { SystemClock.elapsedRealtime() }
         SplashScreen()
         val target = ready
         if (target != null) {
           LaunchedEffect(target) {
+            val remainingMs = 5200L - (SystemClock.elapsedRealtime() - splashStartMs)
+            if (remainingMs > 0) delay(remainingMs)
             // S18's cold-start resume: a live currentMatchId on the profile
             // routes the player straight into the match — the same call shape
             // as the lobby's onResumeMatch and the room→match handoff — with
