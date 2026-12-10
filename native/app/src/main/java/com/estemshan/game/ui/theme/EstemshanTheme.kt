@@ -65,6 +65,20 @@ object EstemshanColors {
   // corrected #8A8272 (was #6F685B). Used for faint labels in the Ranked
   // block only; InkDim above is untouched.
   val InkFaint = Color(0xFF8A8272)
+  // Lobby/Login design parity (additive only): aliases matching the
+  // approved HTML token names, the login backdrop top stop, the
+  // gold-button ink from the login reference (#1A1208), the field
+  // error colors from shared-ui.css, and the Google "G" palette.
+  val Panel = Surface
+  val PanelHi = SurfaceHigh
+  val BackgroundTop = Color(0xFF181209)
+  val GoldButtonText = Color(0xFF1A1208)
+  val ErrorBorder = Color(0xFFC14026)
+  val ErrorHint = Color(0xFFE0836A)
+  val GoogleBlue = Color(0xFF4285F4)
+  val GoogleGreen = Color(0xFF34A853)
+  val GoogleYellow = Color(0xFFFBBC05)
+  val GoogleRed = Color(0xFFEA4335)
   // S57: --legal #69C87E from table-system.css (RP-gain value). Local to
   // the Ranked rewards strip; no other screen reads it.
   val Legal = Color(0xFF69C87E)
