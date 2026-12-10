@@ -257,6 +257,8 @@
   <string name="settings_sound">Sound</string>
   <string name="settings_sound_on">On</string>
   <string name="settings_sound_off">Off</string>
+  <!-- Hand suit order presets (owner decision 2026-12-10); Arabic wording proposed, pending owner approval. -->
+  <string name="settings_card_order">Card order</string>
   <!-- %1$s is the app's version name, e.g. 0.1.0. -->
   <string name="settings_version">Version %1$s</string>
   <string name="settings_logout">Log out</string>

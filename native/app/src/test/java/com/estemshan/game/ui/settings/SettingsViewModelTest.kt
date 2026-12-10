@@ -6,10 +6,17 @@ import org.junit.Test
 
 private class FakeSettingsStore(var sound: Boolean = true) : SettingsStore {
   var writes = 0
+  var suitOrder: HandSuitOrderPreset = HandSuitOrderPreset.STANDARD
   override var soundEnabled: Boolean
     get() = sound
     set(value) {
       sound = value
+      writes++
+    }
+  override var suitOrderPreset: HandSuitOrderPreset
+    get() = suitOrder
+    set(value) {
+      suitOrder = value
       writes++
     }
 }
@@ -32,6 +39,21 @@ class SettingsViewModelTest {
     // A new VM over the same store restores the persisted value.
     val vm2 = SettingsViewModel(store)
     assertEquals(false, vm2.soundEnabled.value)
+  }
+
+  @Test
+  fun suitOrderPresetPersistsThroughStore() {
+    val store = FakeSettingsStore(true)
+    val vm = SettingsViewModel(store)
+    assertEquals(HandSuitOrderPreset.STANDARD, vm.suitOrderPreset.value)
+
+    vm.setSuitOrderPreset(HandSuitOrderPreset.HEARTS_FIRST)
+
+    assertEquals(HandSuitOrderPreset.HEARTS_FIRST, vm.suitOrderPreset.value)
+    assertEquals(HandSuitOrderPreset.HEARTS_FIRST, store.suitOrderPreset)
+    // A new VM over the same store restores the persisted preset.
+    val vm2 = SettingsViewModel(store)
+    assertEquals(HandSuitOrderPreset.HEARTS_FIRST, vm2.suitOrderPreset.value)
   }
 
   // Avatar-initials and label/uid display-contract tests live in

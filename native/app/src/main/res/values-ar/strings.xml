@@ -171,6 +171,8 @@
   <string name="settings_sound">الصوت 🔊</string>
   <string name="settings_sound_on">شغّال 🔊</string>
   <string name="settings_sound_off">مقفول 🔇</string>
+  <!-- ترتيب قطوع الورق (قرار المالك 2026-12-10)؛ الصياغة مقترحة وبانتظار اعتماد المالك. -->
+  <string name="settings_card_order">ترتيب الورق</string>
   <string name="settings_version">إصدار اللعبة</string>
   <string name="settings_logout">الخروج من الحساب 🚪</string>
   <string name="settings_delete_account">حذف الحساب</string>

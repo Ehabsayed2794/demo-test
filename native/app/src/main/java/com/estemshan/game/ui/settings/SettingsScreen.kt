@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ fun SettingsRoute(
   val context = LocalContext.current
   val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(context))
   val sound by vm.soundEnabled.collectAsStateWithLifecycle()
+  val suitOrder by vm.suitOrderPreset.collectAsStateWithLifecycle()
   SettingsScreen(
     uid = uid,
     label = label,
@@ -65,6 +67,8 @@ fun SettingsRoute(
     onSignOut = onSignOut,
     onDeleteAccount = onDeleteAccount,
     onNotices = onNotices,
+    suitOrderPreset = suitOrder,
+    onSuitOrderChange = vm::setSuitOrderPreset,
   )
 }
 
@@ -78,6 +82,8 @@ fun SettingsScreen(
   onSignOut: () -> Unit,
   onDeleteAccount: () -> Unit,
   onNotices: () -> Unit,
+  suitOrderPreset: HandSuitOrderPreset = HandSuitOrderPreset.STANDARD,
+  onSuitOrderChange: (HandSuitOrderPreset) -> Unit = {},
 ) {
   // The account row shows the human-readable label (see
   // [settingsDisplayLabel]); [uid] is only used to recognise and suppress
@@ -115,6 +121,33 @@ fun SettingsScreen(
         )
       }
       Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
+    }
+
+    // Hand suit order (owner decision 2026-12-10): ready-made presets, display
+    // only — the chosen sequence applies to this player's hand in the table.
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(stringResource(R.string.settings_card_order), style = MaterialTheme.typography.titleMedium)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        HandSuitOrderPreset.entries.forEach { preset ->
+          val symbols = preset.order.joinToString(" ") { it.symbol }
+          val chipModifier = Modifier.weight(1f).heightIn(min = 44.dp)
+          if (preset == suitOrderPreset) {
+            Button(onClick = { onSuitOrderChange(preset) }, modifier = chipModifier) {
+              Text(symbols)
+            }
+          } else {
+            OutlinedButton(onClick = { onSuitOrderChange(preset) }, modifier = chipModifier) {
+              Text(symbols)
+            }
+          }
+        }
+      }
     }
 
     Text(stringResource(R.string.settings_version, versionName), style = MaterialTheme.typography.bodyMedium)
