@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,12 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -50,8 +53,16 @@ import com.estemshan.game.ui.chooselevel.ChooseLevelScreen
 import com.estemshan.game.ui.chooselevel.ChooseLevelViewModel
 import com.estemshan.game.ui.creategame.CreateGameScreen
 import com.estemshan.game.ui.creategame.CreateGameViewModel
+import com.estemshan.game.ui.lobby.LobbyDesignScreen
+import com.estemshan.game.ui.lobby.LobbyDesignUiState
 import com.estemshan.game.ui.lobby.LobbyScreen
 import com.estemshan.game.ui.lobby.LobbyViewModel
+import com.estemshan.game.ui.lobby.UiLanguage
+import com.estemshan.game.ui.lobby.defaultCards
+import com.estemshan.game.ui.login.LoginBusy
+import com.estemshan.game.ui.login.LoginMode
+import com.estemshan.game.ui.login.LoginScreen as DesignLoginScreen
+import com.estemshan.game.ui.login.LoginUiState
 import com.estemshan.game.ui.login.LoginViewModel
 import com.estemshan.game.ui.onlinematch.ONLINE_MATCH_GRAPH
 import com.estemshan.game.ui.onlinematch.onlineMatchGraph
@@ -113,10 +124,17 @@ fun EstemshanNav() {
       composable(Routes.SPLASH) {
         val splashVm: SplashViewModel = viewModel()
         val ready by splashVm.ready.collectAsStateWithLifecycle()
+        // Brand moment: the redesigned splash animation runs a fixed
+        // 5.2s timeline (matching the reference). Hold navigation until
+        // that timeline has played, but never add time beyond it when
+        // the session restore itself is the slower half.
+        val splashStartMs = remember { SystemClock.elapsedRealtime() }
         SplashScreen()
         val target = ready
         if (target != null) {
           LaunchedEffect(target) {
+            val remainingMs = 5200L - (SystemClock.elapsedRealtime() - splashStartMs)
+            if (remainingMs > 0) delay(remainingMs)
             // S18's cold-start resume: a live currentMatchId on the profile
             // routes the player straight into the match — the same call shape
             // as the lobby's onResumeMatch and the room→match handoff — with
@@ -136,12 +154,47 @@ fun EstemshanNav() {
         }
       }
       composable(Routes.LOGIN) {
-        LoginScreen(
-          state = authState,
-          onAnonymous = vm::signInAnonymously,
-          onEmail = vm::signInWithEmail,
-          onSignUp = vm::signUpWithEmail,
-          onGoogle = vm::signInWithGoogle,
+        // Approved S02 login (ui/login/LoginScreen.kt): local form
+        // state here, auth truth stays in LoginViewModel/AuthRepository.
+        // The auth state is mirrored into the form (busy / error /
+        // signed-in) and the designed Enter button performs the
+        // navigation — the same manual-enter step the S02 mock shows.
+        var loginForm by remember {
+          mutableStateOf(
+            LoginUiState(
+              googleEnabled =
+                com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank(),
+            ),
+          )
+        }
+        LaunchedEffect(authState) {
+          loginForm = when (val s = authState) {
+            is AuthUiState.SigningIn ->
+              loginForm.copy(
+                busy =
+                  if (loginForm.mode == LoginMode.CREATE) LoginBusy.CREATING
+                  else LoginBusy.SIGNING_IN,
+                errorMessage = null,
+              )
+            is AuthUiState.SignedIn ->
+              loginForm.copy(
+                busy = LoginBusy.NONE,
+                errorMessage = null,
+                signedInLabel = s.label,
+              )
+            is AuthUiState.Error ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = s.message)
+            is AuthUiState.SignedOut ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = null, signedInLabel = null)
+          }
+        }
+        DesignLoginScreen(
+          state = loginForm,
+          onStateChange = { loginForm = it },
+          onSignIn = vm::signInWithEmail,
+          onCreateAccount = vm::signUpWithEmail,
+          onGoogleClick = vm::signInWithGoogle,
+          onGuestClick = vm::signInAnonymously,
           onEnter = { nav.navigate(Routes.LOBBY) { popUpTo(Routes.LOGIN) { inclusive = true } } },
         )
       }
@@ -168,38 +221,68 @@ fun EstemshanNav() {
           }
         }
         EstemshanTheme {
-          LobbyScreen(
-            state = lobbyState,
-            uid = uid,
-            onCreateRoom = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
-            onJoinRoom = { code -> sfx.tapped(); uid?.let { lobbyVm.joinRoom(it, code) } },
-            onLeaveRoom = { uid?.let { lobbyVm.leaveRoom(it) } },
-            onDismissCreatedCode = lobbyVm::dismissCreatedCode,
-            onClearJoinError = lobbyVm::clearJoinError,
-            onQuickMatch = {
-              sfx.tapped()
-              // S69: explicit FULL + NORMAL — S68's config screen supplies
-              // real values here when it exists.
-              qvm.startMatch(gameType = GameType.FULL, scoringMode = ScoringMode.NORMAL)
-              nav.navigate(QUICKMATCH_GRAPH)
-            },
-            onPlayVsAi = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
-            // The resume entry's one navigation — the id comes from the
-            // state, and the view model forgets it so backing out of the
-            // match does not immediately re-offer it.
-            onResumeMatch = {
-              val matchId = lobbyState.resumableMatchId ?: return@LobbyScreen
-              sfx.tapped()
-              lobbyVm.clearResume()
-              nav.navigate(onlineMatchRoute(matchId))
-            },
-            onProfile = { nav.navigate(Routes.PROFILE) },
-            onSettings = { nav.navigate(Routes.SETTINGS) },
-            onSignOut = {
-              vm.signOut()
-              nav.navigate(Routes.LOGIN) { popUpTo(Routes.LOBBY) { inclusive = true } }
-            },
-          )
+          // Redesigned lobby (ui/lobby/LobbyDesignScreen.kt) is the open
+          // lobby surface. The functional LobbyScreen remains as the
+          // fallback for states the new design has no surface for — a
+          // resumable match, being seated in a room, or a just-created
+          // room code — so resume/seated/dialog flows keep working
+          // exactly as before, with the same single owner (the VM).
+          if (lobbyState.resumableMatchId != null || lobbyState.roomCode != null || lobbyState.createdCode != null) {
+            LobbyScreen(
+              state = lobbyState,
+              uid = uid,
+              onCreateRoom = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
+              onJoinRoom = { code -> sfx.tapped(); uid?.let { lobbyVm.joinRoom(it, code) } },
+              onLeaveRoom = { uid?.let { lobbyVm.leaveRoom(it) } },
+              onDismissCreatedCode = lobbyVm::dismissCreatedCode,
+              onClearJoinError = lobbyVm::clearJoinError,
+              onQuickMatch = {
+                sfx.tapped()
+                // S69: explicit FULL + NORMAL — S68's config screen supplies
+                // real values here when it exists.
+                qvm.startMatch(gameType = GameType.FULL, scoringMode = ScoringMode.NORMAL)
+                nav.navigate(QUICKMATCH_GRAPH)
+              },
+              onPlayVsAi = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
+              // The resume entry's one navigation — the id comes from the
+              // state, and the view model forgets it so backing out of the
+              // match does not immediately re-offer it.
+              onResumeMatch = {
+                val matchId = lobbyState.resumableMatchId ?: return@LobbyScreen
+                sfx.tapped()
+                lobbyVm.clearResume()
+                nav.navigate(onlineMatchRoute(matchId))
+              },
+              onProfile = { nav.navigate(Routes.PROFILE) },
+              onSettings = { nav.navigate(Routes.SETTINGS) },
+              onSignOut = {
+                vm.signOut()
+                nav.navigate(Routes.LOGIN) { popUpTo(Routes.LOBBY) { inclusive = true } }
+              },
+            )
+          } else {
+            val language =
+              if (LocalConfiguration.current.locales[0].language == "ar") UiLanguage.AR else UiLanguage.EN
+            LobbyDesignScreen(
+              state = LobbyDesignUiState(
+                language = language,
+                playerName = (authState as? AuthUiState.SignedIn)?.label?.takeIf { it != uid }
+                  ?: stringResource(R.string.app_name),
+                cards = defaultCards(
+                  language,
+                  com.estemshan.game.R.drawable.ranked_art,
+                  com.estemshan.game.R.drawable.friends_art,
+                  com.estemshan.game.R.drawable.ai_art,
+                ),
+              ),
+              onFriendsClick = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
+              onAiClick = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
+              // No shop route exists in v1 (shop deferred); wired when it lands.
+              onShopClick = {},
+              onProfileClick = { nav.navigate(Routes.PROFILE) },
+              onSettingsClick = { nav.navigate(Routes.SETTINGS) },
+            )
+          }
         }
       }
       composable(
@@ -465,85 +548,6 @@ fun EstemshanNav() {
   }
 }
 
-@Composable
-private fun LoginScreen(
-  state: AuthUiState,
-  onAnonymous: () -> Unit,
-  onEmail: (String, String) -> Unit,
-  onSignUp: (String, String) -> Unit,
-  onGoogle: () -> Unit,
-  onEnter: () -> Unit,
-) {
-  // No import outside this block: the Web client id is owner-supplied, and
-  // an unconfigured build must explain itself instead of failing on tap.
-  val googleConfigured = com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank()
-  var email by remember { mutableStateOf("") }
-  var password by remember { mutableStateOf("") }
-  // S02/Q5: sign-in vs create-account is a local form choice; the auth state
-  // from the repository stays the single source of truth for the result.
-  var createAccount by remember { mutableStateOf(false) }
-
-  Column(
-    modifier = Modifier.fillMaxSize().padding(24.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-    Spacer(Modifier.height(16.dp))
-    OutlinedTextField(
-      value = email,
-      onValueChange = { email = it },
-      label = { Text(stringResource(R.string.login_email)) },
-      singleLine = true,
-    )
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-      value = password,
-      onValueChange = { password = it },
-      label = { Text(stringResource(R.string.login_password)) },
-      singleLine = true,
-      visualTransformation = PasswordVisualTransformation(),
-    )
-    Spacer(Modifier.height(16.dp))
-    Button(
-      onClick = {
-        if (createAccount) onSignUp(email, password) else onEmail(email, password)
-      },
-    ) {
-      Text(stringResource(if (createAccount) R.string.login_create_account else R.string.login_sign_in))
-    }
-    TextButton(onClick = { createAccount = !createAccount }) {
-      Text(stringResource(if (createAccount) R.string.login_sign_in_instead else R.string.login_no_account))
-    }
-    Spacer(Modifier.height(8.dp))
-    Button(onClick = onAnonymous) { Text(stringResource(R.string.login_play_anonymously)) }
-    Spacer(Modifier.height(8.dp))
-    Button(onClick = onGoogle, enabled = googleConfigured) {
-      Text(stringResource(R.string.login_google))
-    }
-    if (!googleConfigured) {
-      Text(stringResource(R.string.login_google_unavailable))
-    }
-    Spacer(Modifier.height(16.dp))
-    when (state) {
-      is AuthUiState.SigningIn -> Text(
-        stringResource(if (createAccount) R.string.login_signing_up else R.string.login_signing_in),
-      )
-      is AuthUiState.SignedIn -> {
-        Text(stringResource(R.string.login_signed_in))
-        // A uid is an identity, not a name. Only render a real label here;
-        // displayName / email local-part are fine, the uid fallback is not.
-        if (state.label != state.uid) {
-          Text(stringResource(R.string.login_signed_in_as, state.label))
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onEnter) { Text(stringResource(R.string.login_enter)) }
-      }
-      is AuthUiState.Error -> Text(stringResource(R.string.login_error, state.message))
-      is AuthUiState.SignedOut -> Unit
-    }
-  }
-}
 
 /** The nav-arg key [Routes.ROOM_PATH] declares; the lobby passes the code here. */
 private const val ROOM_CODE_KEY = "roomCode"
