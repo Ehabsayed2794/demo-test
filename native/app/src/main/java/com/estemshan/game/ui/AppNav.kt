@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +59,8 @@ import com.estemshan.game.ui.lobby.LobbyScreen
 import com.estemshan.game.ui.lobby.LobbyViewModel
 import com.estemshan.game.ui.lobby.UiLanguage
 import com.estemshan.game.ui.lobby.defaultCards
+import com.estemshan.game.ui.login.LoginBusy
+import com.estemshan.game.ui.login.LoginMode
 import com.estemshan.game.ui.login.LoginScreen as DesignLoginScreen
 import com.estemshan.game.ui.login.LoginUiState
 import com.estemshan.game.ui.login.LoginViewModel
@@ -153,58 +154,48 @@ fun EstemshanNav() {
         }
       }
       composable(Routes.LOGIN) {
-        // Redesigned login (ui/login/LoginScreen.kt): stateless design
-        // screen driven by local form state; auth itself stays owned by
-        // LoginViewModel/AuthRepository exactly as before. The design
-        // has no post-success "Enter" step, so a SignedIn state applies
-        // the typed display name (pendingName) and enters the lobby.
-        var loginForm by remember { mutableStateOf(LoginUiState()) }
-        var pendingName by remember { mutableStateOf<String?>(null) }
-        val loginContext = LocalContext.current
+        // Approved S02 login (ui/login/LoginScreen.kt): local form
+        // state here, auth truth stays in LoginViewModel/AuthRepository.
+        // The auth state is mirrored into the form (busy / error /
+        // signed-in) and the designed Enter button performs the
+        // navigation — the same manual-enter step the S02 mock shows.
+        var loginForm by remember {
+          mutableStateOf(
+            LoginUiState(
+              googleEnabled =
+                com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank(),
+            ),
+          )
+        }
         LaunchedEffect(authState) {
-          when (val s = authState) {
-            is AuthUiState.SignedIn -> {
-              pendingName?.let { vm.applyLabel(it) }
-              pendingName = null
-              nav.navigate(Routes.LOBBY) { popUpTo(Routes.LOGIN) { inclusive = true } }
-            }
-            is AuthUiState.Error -> {
-              Toast.makeText(loginContext, s.message, Toast.LENGTH_LONG).show()
-            }
-            else -> Unit
+          loginForm = when (val s = authState) {
+            is AuthUiState.SigningIn ->
+              loginForm.copy(
+                busy =
+                  if (loginForm.mode == LoginMode.CREATE) LoginBusy.CREATING
+                  else LoginBusy.SIGNING_IN,
+                errorMessage = null,
+              )
+            is AuthUiState.SignedIn ->
+              loginForm.copy(
+                busy = LoginBusy.NONE,
+                errorMessage = null,
+                signedInLabel = s.label,
+              )
+            is AuthUiState.Error ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = s.message)
+            is AuthUiState.SignedOut ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = null, signedInLabel = null)
           }
         }
         DesignLoginScreen(
           state = loginForm,
           onStateChange = { loginForm = it },
-          onCreateAccount = { name, email, password ->
-            pendingName = name
-            vm.signUpWithEmail(email, password)
-          },
-          onSignIn = { name, email, password ->
-            pendingName = name
-            vm.signInWithEmail(email, password)
-          },
-          onGoogleClick = { name ->
-            if (com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank()) {
-              pendingName = name
-              vm.signInWithGoogle()
-            } else {
-              Toast.makeText(
-                loginContext,
-                loginContext.getString(R.string.login_google_unavailable),
-                Toast.LENGTH_LONG,
-              ).show()
-            }
-          },
-          onGuestClick = { name ->
-            pendingName = name
-            vm.signInAnonymously()
-          },
-          // No password-reset method exists in AuthRepository yet; the
-          // designed button stays a no-op until one lands (same as the
-          // reference HTML, where Forgot was also unwired).
-          onForgotPassword = {},
+          onSignIn = vm::signInWithEmail,
+          onCreateAccount = vm::signUpWithEmail,
+          onGoogleClick = vm::signInWithGoogle,
+          onGuestClick = vm::signInAnonymously,
+          onEnter = { nav.navigate(Routes.LOBBY) { popUpTo(Routes.LOGIN) { inclusive = true } } },
         )
       }
       composable(Routes.LOBBY) {
