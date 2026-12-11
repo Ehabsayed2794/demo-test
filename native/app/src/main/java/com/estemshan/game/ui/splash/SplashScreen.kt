@@ -380,11 +380,8 @@ private fun DrawScope.drawSplashBackdrop() {
     // 1) Base radial gradient centered at (50%, 6%): #17150F 0% -> #0A0908 46% -> #040404 100%
     val baseCenterX = size.width * 0.50f
     val baseCenterY = size.height * 0.06f
-    // CSS radial size 120% x 80% is the ending-shape DIAMETER, so the
-    // ellipse radii are halved (60% x 40%) — same correction as the
-    // lobby glow.
-    val baseRadiusX = (size.width * 0.60f).coerceAtLeast(1f)
-    val baseRadiusY = (size.height * 0.40f).coerceAtLeast(1f)
+    val baseRadiusX = (size.width * 1.20f).coerceAtLeast(1f)
+    val baseRadiusY = (size.height * 0.80f).coerceAtLeast(1f)
 
     withTransform({
         scale(
@@ -409,9 +406,8 @@ private fun DrawScope.drawSplashBackdrop() {
     // 2) Faint gold vignette radial at (50%, 42%): gold alpha .10 fading to transparent by 70%
     val vigCenterX = size.width * 0.50f
     val vigCenterY = size.height * 0.42f
-    // CSS radial size 60% x 40% is likewise a diameter: radii are 30% x 20%.
-    val vigRadiusX = (size.width * 0.30f).coerceAtLeast(1f)
-    val vigRadiusY = (size.height * 0.20f).coerceAtLeast(1f)
+    val vigRadiusX = (size.width * 0.60f).coerceAtLeast(1f)
+    val vigRadiusY = (size.height * 0.40f).coerceAtLeast(1f)
 
     withTransform({
         scale(
