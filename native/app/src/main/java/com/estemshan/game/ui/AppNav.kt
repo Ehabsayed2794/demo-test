@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,8 +54,10 @@ import com.estemshan.game.ui.chooselevel.ChooseLevelScreen
 import com.estemshan.game.ui.chooselevel.ChooseLevelViewModel
 import com.estemshan.game.ui.creategame.CreateGameScreen
 import com.estemshan.game.ui.creategame.CreateGameViewModel
+import com.estemshan.game.ui.lobby.CreatedRoomDialogDesign
 import com.estemshan.game.ui.lobby.LobbyDesignScreen
 import com.estemshan.game.ui.lobby.LobbyDesignUiState
+import com.estemshan.game.ui.lobby.copyRoomCode
 import com.estemshan.game.ui.lobby.LobbyScreen
 import com.estemshan.game.ui.lobby.LobbyViewModel
 import com.estemshan.game.ui.lobby.UiLanguage
@@ -222,12 +225,13 @@ fun EstemshanNav() {
         }
         EstemshanTheme {
           // Redesigned lobby (ui/lobby/LobbyDesignScreen.kt) is the open
-          // lobby surface. The functional LobbyScreen remains as the
-          // fallback for states the new design has no surface for — a
-          // resumable match, being seated in a room, or a just-created
-          // room code — so resume/seated/dialog flows keep working
-          // exactly as before, with the same single owner (the VM).
-          if (lobbyState.resumableMatchId != null || lobbyState.roomCode != null || lobbyState.createdCode != null) {
+          // lobby surface, with the redesigned created-code dialog
+          // (CreatedRoomDialogDesign) overlaid when a code lands. The
+          // functional LobbyScreen remains as the fallback only for
+          // states the new design has no surface for — a resumable
+          // match or being seated in a room — so those flows keep
+          // working exactly as before, with the same single owner (VM).
+          if (lobbyState.resumableMatchId != null || lobbyState.roomCode != null) {
             LobbyScreen(
               state = lobbyState,
               uid = uid,
@@ -263,25 +267,39 @@ fun EstemshanNav() {
           } else {
             val language =
               if (LocalConfiguration.current.locales[0].language == "ar") UiLanguage.AR else UiLanguage.EN
-            LobbyDesignScreen(
-              state = LobbyDesignUiState(
-                language = language,
-                playerName = (authState as? AuthUiState.SignedIn)?.label?.takeIf { it != uid }
-                  ?: stringResource(R.string.app_name),
-                cards = defaultCards(
-                  language,
-                  com.estemshan.game.R.drawable.ranked_art,
-                  com.estemshan.game.R.drawable.friends_art,
-                  com.estemshan.game.R.drawable.ai_art,
+            val lobbyContext = LocalContext.current
+            Box(modifier = Modifier.fillMaxSize()) {
+              LobbyDesignScreen(
+                state = LobbyDesignUiState(
+                  language = language,
+                  playerName = (authState as? AuthUiState.SignedIn)?.label?.takeIf { it != uid }
+                    ?: stringResource(R.string.app_name),
+                  cards = defaultCards(
+                    language,
+                    com.estemshan.game.R.drawable.ranked_art,
+                    com.estemshan.game.R.drawable.friends_art,
+                    com.estemshan.game.R.drawable.ai_art,
+                  ),
                 ),
-              ),
-              onFriendsClick = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
-              onAiClick = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
-              // No shop route exists in v1 (shop deferred); wired when it lands.
-              onShopClick = {},
-              onProfileClick = { nav.navigate(Routes.PROFILE) },
-              onSettingsClick = { nav.navigate(Routes.SETTINGS) },
-            )
+                onFriendsClick = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
+                onAiClick = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
+                // No shop route exists in v1 (shop deferred); wired when it lands.
+                onShopClick = {},
+                onProfileClick = { nav.navigate(Routes.PROFILE) },
+                onSettingsClick = { nav.navigate(Routes.SETTINGS) },
+              )
+              // S06 created-code dialog (redesigned): overlays the lobby
+              // until dismissed; dismissing clears createdCode, which is
+              // the existing trigger that navigates into the room.
+              lobbyState.createdCode?.let { code ->
+                CreatedRoomDialogDesign(
+                  code = code,
+                  busy = lobbyState.busy,
+                  onCopyClick = { copyRoomCode(lobbyContext, code) },
+                  onDismiss = lobbyVm::dismissCreatedCode,
+                )
+              }
+            }
           }
         }
       }
