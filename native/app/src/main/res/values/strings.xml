@@ -316,7 +316,6 @@
   <string name="restart_vote_body">Everyone must agree. The round starts over from the Dash Call.</string>
   <string name="restart_vote_yes">Yes, restart</string>
   <string name="restart_vote_no">No, keep playing</string>
-  <string name="gear_penalty_warning">Leaving counts 1 Koz on your career record. Being kicked counts 2 Koz.</string>
 
   <!-- Table -->
   <!-- %1$d round, %2$d trick (of 13), %3$s trump suit name (upper-cased in EN). -->

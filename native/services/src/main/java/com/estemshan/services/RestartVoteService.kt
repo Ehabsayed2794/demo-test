@@ -42,7 +42,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Transaction
 
 /**
- * Restart Round vote (owner ruling 2026-12-12) writer. The ONE authority
+ * Restart Round vote (owner ruling 2026-12-12; record:
+ * docs/decisions/2026-12-12-restart-round-vote.md) writer. The ONE authority
  * for `matches/{matchId}/restartVote/current` plus the two parent fields
  * it owns (`restartRequestRounds` at open; the round-reset field set on a
  * PASSED vote). Standalone class — MatchService is untouched — following
@@ -161,7 +162,7 @@ class RestartVoteService(
         eligible = eligible,
         roundOpened = match.currentRound,
       )
-      val resolution = resolveRestartVote(engineVote, eligible, matchComplete = false)
+      val resolution = resolveRestartVote(engineVote, matchComplete = false)
       val doc = RestartVoteDoc(
         matchId = matchId,
         initiatorSeat = initiator,
@@ -236,8 +237,7 @@ class RestartVoteService(
       val seat = match.uidToSeat(callingUid)
         ?: return@runTx TxOutcome.Err(ServiceException(PERMISSION_DENIED,
           "castRestartVote: you do not own a seat in this match."))
-      val eligible = eligibleRestartVoters(match.seats.keys, match.botControlledSeats())
-      if (seat !in eligible) {
+      if (seat !in vote.votes) {
         return@runTx TxOutcome.Err(ServiceException(PERMISSION_DENIED,
           "castRestartVote: seat '$seat' is not an eligible voter in this vote."))
       }
@@ -253,10 +253,9 @@ class RestartVoteService(
         toEngine(vote),
         seat,
         if (choice == RestartVoteDoc.VOTE_YES) RestartChoice.YES else RestartChoice.NO,
-        eligible,
       ) ?: throw ServiceException(STALE_GAME_STATE,
         "castRestartVote: the vote changed under you — re-fetch and retry.")
-      val resolution = resolveRestartVote(updated, eligible, matchComplete = false)
+      val resolution = resolveRestartVote(updated, matchComplete = false)
       TxOutcome.Ok(applyResolution(tx, matchRef, matchId, match, vote, updated, resolution))
     }
   }
@@ -324,9 +323,8 @@ class RestartVoteService(
     match: MatchDoc,
     vote: RestartVoteDoc,
   ): RestartVoteCastResult {
-    val eligible = eligibleRestartVoters(match.seats.keys, match.botControlledSeats())
     val engineVote = toEngine(vote)
-    val resolved = resolveRestartVote(engineVote, eligible, matchComplete = match.isComplete)
+    val resolved = resolveRestartVote(engineVote, matchComplete = match.isComplete)
     val resolution = if (resolved == RestartStatus.OPEN) RestartStatus.FAILED_TIMEOUT else resolved
     return applyResolution(tx, matchRef, matchId, match, vote, engineVote, resolution)
   }
@@ -356,13 +354,14 @@ class RestartVoteService(
       tx.update(matchRef, parent)
       restarted = true
     }
+    val mappedVotes = updated.votes.mapValues { (_, v) -> v?.let { RestartVoteDoc.choiceName(it) } }
     tx.update(voteRef(matchId), mapOf(
-      "votes" to updated.votes.mapValues { (_, v) -> v?.let { RestartVoteDoc.choiceName(it) } },
+      "votes" to mappedVotes,
       "status" to restartStatusName(resolution),
       "version" to nextVersion,
     ))
     val committed = vote.copy(
-      votes = updated.votes.mapValues { (_, v) -> v?.let { RestartVoteDoc.choiceName(it) } },
+      votes = mappedVotes,
       status = restartStatusName(resolution),
       version = nextVersion,
     )
@@ -441,14 +440,13 @@ class RestartVoteService(
     reason: String? = null,
     restarted: Boolean = false,
   ): RestartVoteCastResult {
-    val eligible = eligibleRestartVoters(match.seats.keys, match.botControlledSeats())
     val engineVotes = vote.votes.mapValues { (_, v) -> v?.let { RestartVoteDoc.choiceOf(it) } }
     return RestartVoteCastResult(
       matchId = matchId,
       vote = vote,
       resolution = vote.status,
-      yesCount = engineVotes.count { (seat, v) -> seat in eligible && v == RestartChoice.YES },
-      eligibleCount = eligible.size,
+      yesCount = engineVotes.count { (_, v) -> v == RestartChoice.YES },
+      eligibleCount = vote.votes.size,
       reason = reason,
       restarted = restarted,
     )

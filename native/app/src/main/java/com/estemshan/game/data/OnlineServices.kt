@@ -29,7 +29,6 @@ import com.estemshan.services.SettlementPort
 import com.estemshan.services.WorkerSettlement
 import com.estemshan.services.VoteKickReadPort
 import com.estemshan.services.VoteKickReadService
-import com.estemshan.services.RestartVoteService
 import com.estemshan.services.VoteKickService
 import com.estemshan.services.session.AuthPort
 import com.estemshan.services.session.GameSessionBridge
@@ -239,9 +238,6 @@ object OnlineServices {
     VoteKickReadService.firestore(FirebaseModule.db, auth)
   }
   val voteKicks: VoteKickService by lazy { VoteKickService(FirebaseModule.db, auth) }
-
-  /** Restart Round vote (owner ruling 2026-12-12) — lazy for the same reason as [voteKicks]. */
-  val restartVotes: RestartVoteService by lazy { RestartVoteService(FirebaseModule.db, auth) }
 
   /** S74 — the disconnect-vote callables. Lazy for the same reason as [timeouts]. */
   val disconnectVotes: DisconnectVotePort by lazy { CallableDisconnectVote(FirebaseModule.functions) }

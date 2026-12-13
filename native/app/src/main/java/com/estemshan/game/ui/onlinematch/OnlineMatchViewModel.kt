@@ -54,7 +54,6 @@ import com.estemshan.services.PlayerPort
 import com.estemshan.services.SeatReclaimPort
 import com.estemshan.services.SettlementPort
 import com.estemshan.services.VoteKickReadPort
-import com.estemshan.services.RestartVoteService
 import com.estemshan.services.VoteKickService
 import com.estemshan.services.ROUND_CARD_TOTAL
 import com.estemshan.services.model.BiddingActionInput
@@ -134,7 +133,6 @@ class OnlineMatchViewModel(
   // resolves the real port lazily at first use, after MainActivity.init.
   private val voteKickRead: VoteKickReadPort? = null,
   private val voteKicks: VoteKickService? = null,
-  private val restartVotes: RestartVoteService? = null,
   private val disconnectVotes: DisconnectVotePort? = null,
 ) : ViewModel() {
 
@@ -450,30 +448,6 @@ class OnlineMatchViewModel(
     val matchId = this.matchId ?: return
     viewModelScope.launch(worker) {
       runCatching { (voteKicks ?: OnlineServices.voteKicks).castVoteKick(matchId, choice) }
-    }
-  }
-
-  /** Open a Restart Round vote — the service gates eligibility and the once-per-round allowance. */
-  fun openRestartVote() {
-    val matchId = this.matchId ?: return
-    viewModelScope.launch(worker) {
-      runCatching { (restartVotes ?: OnlineServices.restartVotes).openRestartVote(matchId) }
-    }
-  }
-
-  /** Cast YES/NO on the current Restart Round vote. */
-  fun castRestartVote(choice: String) {
-    val matchId = this.matchId ?: return
-    viewModelScope.launch(worker) {
-      runCatching { (restartVotes ?: OnlineServices.restartVotes).castRestartVote(matchId, choice) }
-    }
-  }
-
-  /** Settle an expired Restart Round ballot (deadline sweep; safe to call any time). */
-  fun resolveRestartVote() {
-    val matchId = this.matchId ?: return
-    viewModelScope.launch(worker) {
-      runCatching { (restartVotes ?: OnlineServices.restartVotes).resolveRestartVote(matchId) }
     }
   }
 

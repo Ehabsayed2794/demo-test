@@ -96,7 +96,7 @@ class RestartVoteEmulatorTest {
     val matchId = match.start(MatchMode.ROOM)
     val dealt = match.dealAndOpenAuction(1)
     assertEquals(1, dealt.currentRound)
-    assertTrue("precondition: bidding history exists", dealt.biddingLog.isNotEmpty())
+    assertEquals("precondition: round 1 dealt", 1, dealt.gameState.dealtRound)
 
     val open = restartServiceFor(seating, "p1").openRestartVote(matchId)
     assertTrue(open.created)

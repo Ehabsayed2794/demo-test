@@ -134,6 +134,14 @@ class VoteKickService(
         return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
           "openVoteKick: a vote against '${existing.targetSeat}' is already open."))
       }
+      // One vote at a time (owner ruling 2026-12-12, symmetric with
+      // RestartVoteService): a live restart vote blocks opening this one.
+      // An expired-but-unsettled restart vote does not block — its own
+      // paths settle it lazily (see RestartVoteService).
+      if (readRestartVoteOpen(tx, matchId)) {
+        return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
+          "openVoteKick: a restart vote is already open."))
+      }
       if (targetSeat !in match.seats.keys) {
         throw ServiceException(UNKNOWN_SEAT,
           "openVoteKick: seat '$targetSeat' does not exist in this match.")
@@ -350,6 +358,21 @@ class VoteKickService(
     val snap = tx.getBlocking(voteRef(matchId))
     if (!snap.exists()) return null
     return VoteKickDoc.fromFields(snap.data ?: emptyMap())
+  }
+
+  /** True while a restart vote is OPEN and inside its window (lazy expiry: an expired-but-unsettled restart vote does not block). */
+  private fun readRestartVoteOpen(
+    tx: Transaction,
+    matchId: String,
+  ): Boolean {
+    val ref = matches.document(matchId).collection("restartVote")
+      .document(com.estemshan.services.model.RestartVoteDoc.CURRENT_DOC_ID)
+    val snap = tx.getBlocking(ref)
+    if (!snap.exists()) return false
+    val doc = com.estemshan.services.model.RestartVoteDoc.fromFields(snap.data ?: emptyMap())
+      ?: return false
+    return doc.status == com.estemshan.services.model.RestartVoteDoc.STATUS_OPEN &&
+      System.currentTimeMillis() < doc.deadlineMillis
   }
 
   private fun toEngine(vote: VoteKickDoc): VoteKickVote = VoteKickVote(

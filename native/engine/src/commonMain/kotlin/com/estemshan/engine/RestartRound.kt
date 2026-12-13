@@ -2,7 +2,8 @@ package com.estemshan.engine
 
 /**
  * Restart Round vote — a whole-table vote to restart the CURRENT round from
- * the Dash Call step, at the owner's ruling (2026-12-12): any seated human
+ * the Dash Call step, at the owner's ruling (2026-12-12; record:
+ * docs/decisions/2026-12-12-restart-round-vote.md): any seated human
  * at any point in the round may open it, once per player per round (the
  * allowance returns next round; a request is consumed at open whatever the
  * outcome); the window is 15 seconds; passage needs UNANIMOUS agreement of
@@ -16,10 +17,12 @@ package com.estemshan.engine
  *
  * Pure Kotlin over caller-supplied inputs — no Firestore, no clock, no
  * GameSession. The 15-second window itself is the caller's timer (the
- * stored deadline), never this file's; resolution here is recomputed from
- * the CURRENT eligible set on every call, so a voter who goes bot-held
- * mid-vote simply leaves the electorate (and a held initiator's auto-YES
- * leaves with them).
+ * stored deadline), never this file's. The electorate is FROZEN at open
+ * (the ballot's slot keys): unanimity means every frozen slot is YES — a
+ * voter who goes bot-held mid-vote keeps their slot, a YES they already
+ * cast stands, and an uncast slot blocks passage until expiry. (Deliberately
+ * unlike Vote Kick's recompute-per-resolve: restart passage must never be
+ * manufactured by a departure.)
  *
  * Settled execution lives in :services (reset of the round's document
  * fields + re-deal of the same round number); this file only decides.
@@ -84,36 +87,36 @@ fun openRestartVote(
 
 /**
  * Casts one immutable ballot. Returns null on any violation (vote not open,
- * seat not eligible, seat already voted) — the caller maps null to its denial.
+ * seat holds no frozen slot, seat already voted) — the caller maps null to
+ * its denial.
  */
 fun castRestartVote(
   vote: RestartVote,
   seat: String,
   choice: RestartChoice,
-  eligible: Set<String>,
 ): RestartVote? {
   if (vote.status != RestartStatus.OPEN) return null
-  if (seat !in eligible) return null
+  if (seat !in vote.votes) return null
   if (vote.votes[seat] != null) return null
   return vote.copy(votes = vote.votes + (seat to choice))
 }
 
 /**
- * Resolves an OPEN vote against the CURRENT eligible set:
- * - every eligible ballot YES (and at least one eligible human) → PASSED;
- * - any eligible ballot NO → FAILED_NO (unanimity is unreachable);
- * - no eligible humans remain, or the match completed unresolved →
+ * Resolves an OPEN vote against its FROZEN electorate (the ballot's slot
+ * keys, captured at open):
+ * - every frozen ballot YES (and at least one slot exists) → PASSED;
+ * - any frozen ballot NO → FAILED_NO (unanimity is unreachable);
+ * - an empty electorate, or the match completed unresolved →
  *   FAILED_TIMEOUT ("expired = no").
  * Terminal votes stay terminal (re-resolution is identity).
  */
 fun resolveRestartVote(
   vote: RestartVote,
-  eligible: Set<String>,
   matchComplete: Boolean,
 ): RestartStatus {
   if (vote.status != RestartStatus.OPEN) return vote.status
-  if (eligible.isEmpty()) return RestartStatus.FAILED_TIMEOUT
-  val ballots = eligible.map { vote.votes[it] }
+  if (vote.votes.isEmpty()) return RestartStatus.FAILED_TIMEOUT
+  val ballots = vote.votes.values
   return when {
     ballots.all { it == RestartChoice.YES } -> RestartStatus.PASSED
     ballots.any { it == RestartChoice.NO } -> RestartStatus.FAILED_NO
