@@ -313,7 +313,6 @@
        supplied by the owner 2026-12-13) -->
   <string name="restart_round_open">Restart Round</string>
   <string name="restart_vote_title">Restart this round?</string>
-  <string name="restart_vote_body">Everyone must agree. The round starts over from the Dash Call.</string>
   <string name="restart_vote_yes">Yes, restart</string>
   <string name="restart_vote_no">No, keep playing</string>
 

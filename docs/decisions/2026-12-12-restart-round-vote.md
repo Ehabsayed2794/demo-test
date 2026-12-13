@@ -55,3 +55,24 @@ warning sentence quotes 2 Koz for being kicked.
   the disconnect-vote WAIT outcome, 90s). Gear-menu Pause semantics are an
   open owner ruling.
 - Arabic strings for `restart_*` and the gear penalty warning.
+
+## Addendum (2026-12-13, owner rulings after the code-first pass)
+
+- Restart vote copy is title + buttons ONLY: EN "Restart this round?" /
+  AR «نعيد الراوند؟»; YES = EN "Yes, restart" / AR «ماشى»; NO = EN
+  "No, keep playing" / AR «لا». The body string was deleted from both
+  locales, and there is NO expiry-outcome text and NO disabled-reason
+  caption anywhere (owner: no unnecessary text).
+- The gear penalty warning sentence is cancelled entirely (owner); the
+  `gear_penalty_warning` string was removed in the review-fix commit.
+- Manual Pause (design-ahead, not in code): the pause vote opens
+  automatically when a player disconnects (existing disconnect flow) and
+  manually from the gear menu; every human votes; majority = the
+  disconnect-vote rule (2 of 3 eligible humans, held seat excluded);
+  frequency unlimited. WAIT pauses 90 s, the vote repeats at expiry, and
+  a Continue-with-bot button during the pause opens the same 30 s vote to
+  resume immediately with the Create-Game-configured bot.
+- Overlays design: identical screens in ROOM/RANKED/UNRANKED/Play-vs-AI;
+  mode-gated controls render dimmed + disabled (no reason text), never
+  hidden. The topbar ↻ restart button is removed in the overlays design
+  (restart requests live in the gear menu only).
