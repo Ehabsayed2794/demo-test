@@ -888,3 +888,55 @@ provider/protocol/cost) and **O-09** (ads/consent provider) are V1 scope with un
 recorded as final in plan V2 §5.5.6 and the `RpEngine` KDoc, not restated as a scoring formula here. A8 adds
 no result enum, no charge path and no scoring change; every charge remains a counter increment.
 
+---
+
+## Amendment A9 — Disconnect overhaul and Manual Pause (owner ruling 2026-12-13)
+
+> **Source:** the owner's rulings of 2026-12-13, recorded in
+> `docs/decisions/2026-12-13-disconnect-pause-overhaul.md`. A9 supersedes the
+> permanent-replacement half of A5.2 and part of A4.2's path-D row; the A5.2 mechanics
+> (30 s ballot over a live table, 2-of-3, 90 s WAIT, configured-bot default, never in
+> RANKED) otherwise stand verbatim, and the charge values of A5.1/A7.4 are unchanged —
+> their trigger narrows, below.
+
+- **A9.1 A disconnect alone never replaces permanently.** The owner: «البوت بيبقى صاحب
+  الكرسي نهائيًا دي تتلغي» — permanent replacement by disconnect is cancelled. A
+  CONTINUE or NO_AGREEMENT close now settles the seat back in HOLD with the bot playing
+  it and the owner still able to reclaim it at any moment; a return is never a
+  departure and charges nothing. A4.2's path-D "seat returns: yes, while the table is
+  still waiting" is therefore widened — the seat returns whenever its owner reconnects,
+  until a permanent path takes it.
+- **A9.2 The eighth-episode exclusion is the only disconnect-driven permanence.** Every
+  detected disconnect is one episode on a lifetime per-seat counter
+  (`disconnectEpisodes`), never reset by a reclaim — repeated leave/re-entry cycles
+  accumulate. The **eighth** detection («لو فضل يخرج ويدخل أكتر من ٧ مرات يستبعد نهائيًا
+  والبوت يكمل») replaces the seat permanently in that pass: no ballot, the uid joins
+  `disconnectReplacedUids`, and the configured bot finishes the match. Below eight,
+  episodes 1–7 are pure borrowals. The 7th inactivity takeover remains the other (and
+  only other) permanent path, unchanged (A7.3/A8.2).
+- **A9.3 The charge.** A9.2's replacement keeps its ratified charge exactly (A5.1/A7.4):
+  UNRANKED 2 Koz, ROOM none, RANKED no such path. Disconnects that end in reclaim —
+  now every disconnect below the eighth — record nothing.
+- **A9.4 The vote repeats; it never expires into replacement.** When a granted 90 s WAIT
+  pause expires, the wait/continue ballot **repeats** with a fresh 30 s window instead
+  of replacing. During the pause, any eligible human may reopen the ballot immediately
+  («Continue with bot»): the pause stays in force while the reopened ballot runs, a
+  WAIT win grants a fresh 90 s from its close, and a CONTINUE / NO_AGREEMENT win resumes
+  play with the configured bot in the seat — still reclaimable.
+- **A9.5 Manual Pause.** The gear "Pause" row opens the same vote manually («نوقف
+  الماتش؟» / "Pause the match?"): any eligible human, any time, unlimited frequency;
+  30 s ballot over a live table; majority is the disconnect rule generalized (at least
+  two on one side and strictly more than the other — never a 2–2 tie); a winning WAIT
+  pauses 90 s, repeats at expiry, and can be reopened during the pause exactly as
+  A9.4. No seat changes hands in this vote — a CONTINUE win resumes with the same
+  humans. ROOM/UNRANKED only (RANKED renders the row dimmed + disabled); one vote at a
+  time across Vote Kick, Restart Round, disconnect and Manual Pause.
+- **A9.6 In-flight matches.** A REPLACED entry written before A9 (by a ballot close or an
+  expired pause) stays terminal — no migration reopens it. From A9's deployment the
+  only new REPLACED entries are A9.2 exclusions.
+
+**What A9 does not change.** The detection signal and threshold (90 s of heartbeat
+silence), the electorate exclusions, the single-ballot queue, the 7th takeover's
+immediate fire and ballot cancellation (A8.2), every charge value, and RANKED's
+absence are all untouched.
+

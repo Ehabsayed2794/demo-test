@@ -142,6 +142,12 @@ class VoteKickService(
         return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
           "openVoteKick: a restart vote is already open."))
       }
+      // One vote at a time (owner ruling 2026-12-13): a live Manual Pause
+      // ballot or granted pause holds the table the same way.
+      if (match.manualPause != null) {
+        return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
+          "openVoteKick: a pause vote is already open."))
+      }
       if (targetSeat !in match.seats.keys) {
         throw ServiceException(UNKNOWN_SEAT,
           "openVoteKick: seat '$targetSeat' does not exist in this match.")

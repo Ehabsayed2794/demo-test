@@ -46,6 +46,7 @@ class DisconnectVoteFlowTest {
     deadline: Long? = null,
     answered: Int = 0,
     verdict: DisconnectVoteStatus? = null,
+    revoteDeadline: Long? = null,
   ): Map<String, Any?> = DisconnectVoteState(
     seatId = seat,
     phase = phase,
@@ -53,6 +54,7 @@ class DisconnectVoteFlowTest {
     deadlineMillis = deadline,
     answeredCount = answered,
     verdict = verdict,
+    revoteDeadlineMillis = revoteDeadline,
   ).toFields()
 
   private fun held(seat: String, detectedAt: Long = anchor): Map<String, Any?> =
@@ -91,6 +93,8 @@ class DisconnectVoteFlowTest {
     mode: String = "UNRANKED",
     vote: Map<String, Any?>? = null,
     replaced: List<String>? = null,
+    episodes: Map<String, Int>? = null,
+    manualPause: Map<String, Any?>? = null,
     version: Any? = 7,
     botSeats: List<String> = emptyList(),
     removedUids: List<String> = emptyList(),
@@ -110,6 +114,8 @@ class DisconnectVoteFlowTest {
   ).apply {
     if (vote != null) put(DisconnectVoteState.VOTE_FIELD, vote)
     if (replaced != null) put(DisconnectVoteState.REPLACED_UIDS_FIELD, replaced)
+    if (episodes != null) put(DisconnectVoteState.EPISODES_FIELD, episodes)
+    if (manualPause != null) put("manualPause", manualPause)
   }
 
   /** Every seated uid's heartbeat, fresh unless overridden. */
@@ -153,6 +159,11 @@ class DisconnectVoteFlowTest {
     )
     assertFalse(DisconnectVoteState.ANSWERED_FIELD in entry)
     assertEquals(30_000L, applied.retryAfterMillis, "the poll re-arms on the window's own close")
+    assertEquals(
+      mapOf("p2" to 1),
+      applied.episodes,
+      "every detection is one lifetime episode for the seat",
+    )
   }
 
   @Test
@@ -233,7 +244,7 @@ class DisconnectVoteFlowTest {
     val step = DisconnectVoteFlow.step(
       fields,
       anchor,
-      hearts("u3" to anchor - 90_000L),
+      hearts("u2" to anchor - 90_000L, "u3" to anchor - 90_000L),
       emptyMap(),
     ) as DisconnectVoteFlow.Step.Applied
 
@@ -254,20 +265,21 @@ class DisconnectVoteFlowTest {
     val step = DisconnectVoteFlow.step(
       fields,
       closesAt,
-      hearts(),
+      hearts("u2" to anchor - 90_000L),
       mapOf("u1" to DisconnectVoteChoice.CONTINUE, "u3" to DisconnectVoteChoice.CONTINUE),
     ) as DisconnectVoteFlow.Step.Applied
 
-    assertEquals(DisconnectVoteFlow.Action.REPLACED, step.action)
-    assertEquals(listOf("u2"), step.replacedUids)
+    // 2026-12-13: CONTINUE no longer replaces — the seat settles in HOLD
+    // with its verdict recorded, bot playing, owner still reclaimable.
+    assertEquals(DisconnectVoteFlow.Action.CONTINUED, step.action)
+    assertTrue(step.replacedUids.isEmpty(), "a disconnect alone never replaces permanently")
     assertEquals(listOf("u1", "u3", "u4"), step.ballotDeletes, "every ballot of this vote ends with it")
     val entry = entryOf(step.marker, "p2")
-    assertEquals(DisconnectVotePhase.REPLACED.name, entry[DisconnectVoteState.PHASE_FIELD])
+    assertEquals(DisconnectVotePhase.HOLD.name, entry[DisconnectVoteState.PHASE_FIELD])
     assertEquals(DisconnectVoteStatus.CONTINUE.name, entry[DisconnectVoteState.VERDICT_FIELD])
-    assertEquals(
-      closesAt,
-      entry[DisconnectVoteState.DEADLINE_FIELD],
-      "the replacement instant is the ballot's own close",
+    assertFalse(
+      DisconnectVoteState.DEADLINE_FIELD in entry,
+      "a settled HOLD has no clock — the bot plays on until the owner reclaims",
     )
   }
 
@@ -282,26 +294,27 @@ class DisconnectVoteFlowTest {
     )
 
     for (choices in ballots) {
-      val step = DisconnectVoteFlow.step(fields, closesAt, hearts(), choices)
+      val step = DisconnectVoteFlow.step(fields, closesAt, hearts("u2" to anchor - 90_000L), choices)
         as DisconnectVoteFlow.Step.Applied
-      assertEquals(DisconnectVoteFlow.Action.REPLACED, step.action)
+      assertEquals(DisconnectVoteFlow.Action.CONTINUED, step.action)
       val entry = entryOf(step.marker, "p2")
+      assertEquals(DisconnectVotePhase.HOLD.name, entry[DisconnectVoteState.PHASE_FIELD])
       assertEquals(
         DisconnectVoteStatus.NO_AGREEMENT.name,
         entry[DisconnectVoteState.VERDICT_FIELD],
         "no agreement is a ruled outcome, not an error",
       )
-      assertEquals(listOf("u2"), step.replacedUids)
+      assertTrue(step.replacedUids.isEmpty(), "no agreement continues with the bot — reclaimably")
     }
   }
 
   @Test
-  fun aWaitVerdictGrantsTheRuledPauseAndTheReplacementWaitsForItsEnd() {
+  fun aWaitVerdictGrantsTheRuledPauseAndItsExpiryRepeatsBallot() {
     val closesAt = anchor + 30_000L
     val fields = matchFields(vote = mapOf("p2" to openVote("p2", closesAt = closesAt)))
     val choices = mapOf("u1" to DisconnectVoteChoice.WAIT, "u3" to DisconnectVoteChoice.WAIT)
 
-    val waited = DisconnectVoteFlow.step(fields, closesAt, hearts(), choices)
+    val waited = DisconnectVoteFlow.step(fields, closesAt, hearts("u2" to anchor - 90_000L), choices)
       as DisconnectVoteFlow.Step.Applied
     assertEquals(DisconnectVoteFlow.Action.WAITED, waited.action)
     assertTrue(waited.replacedUids.isEmpty(), "a granted pause replaces nobody yet")
@@ -313,27 +326,31 @@ class DisconnectVoteFlowTest {
       "the pause begins AFTER the verdict and is the ruled 90 s",
     )
 
-    // The next poll finds the pause ended: the replacement lands then, and
-    // the recorded instant is still the pause's bound — never the poll's.
+    // The next poll finds the pause expired: the ballot REPEATS (2026-12-13)
+    // with a fresh 30 s window from that poll — never a replacement.
     val ended = DisconnectVoteFlow.step(
       matchFields(vote = mapOf("p2" to waitEntry)),
       closesAt + 90_000L,
-      hearts(),
+      hearts("u2" to anchor - 90_000L),
       emptyMap(),
     ) as DisconnectVoteFlow.Step.Applied
-    assertEquals(DisconnectVoteFlow.Action.REPLACED, ended.action)
-    assertEquals(listOf("u2"), ended.replacedUids)
+    assertEquals(DisconnectVoteFlow.Action.REVOTED, ended.action)
+    assertTrue(ended.replacedUids.isEmpty(), "expiry repeats the question; it never replaces")
+    val repeated = entryOf(ended.marker, "p2")
+    assertEquals(DisconnectVotePhase.VOTE.name, repeated[DisconnectVoteState.PHASE_FIELD])
     assertEquals(
-      closesAt + 90_000L,
-      entryOf(ended.marker, "p2")[DisconnectVoteState.DEADLINE_FIELD],
+      closesAt + 90_000L + 30_000L,
+      repeated[DisconnectVoteState.DEADLINE_FIELD],
+      "the repeated ballot gets its own ruled 30 s",
     )
+    assertFalse(DisconnectVoteState.VERDICT_FIELD in repeated)
   }
 
   @Test
-  fun aPauseWhoseBoundAlreadyElapsedCollapsesStraightToReplacement() {
-    // Nobody polled for over two minutes: the waiting the table would have
-    // served is already over, so the flow records the ruled instants instead
-    // of granting a fresh pause nobody watched for.
+  fun aPauseWhoseBoundAlreadyElapsedRepeatsTheBallotFromNow() {
+    // Nobody polled for over two minutes: the pause the table would have
+    // served is already over, so the ballot repeats from this poll instead
+    // of granting served time — and never replaces (2026-12-13).
     val closesAt = anchor + 30_000L
     val late = closesAt + 90_000L + 5_000L
     val fields = matchFields(vote = mapOf("p2" to openVote("p2", closesAt = closesAt)))
@@ -341,18 +358,19 @@ class DisconnectVoteFlowTest {
     val step = DisconnectVoteFlow.step(
       fields,
       late,
-      hearts(),
+      hearts("u2" to anchor - 90_000L),
       mapOf("u1" to DisconnectVoteChoice.WAIT, "u3" to DisconnectVoteChoice.WAIT),
     ) as DisconnectVoteFlow.Step.Applied
 
-    assertEquals(DisconnectVoteFlow.Action.REPLACED, step.action)
+    assertEquals(DisconnectVoteFlow.Action.REVOTED, step.action)
+    assertTrue(step.replacedUids.isEmpty())
     val entry = entryOf(step.marker, "p2")
-    assertEquals(DisconnectVotePhase.REPLACED.name, entry[DisconnectVoteState.PHASE_FIELD])
-    assertEquals(DisconnectVoteStatus.WAIT.name, entry[DisconnectVoteState.VERDICT_FIELD])
+    assertEquals(DisconnectVotePhase.VOTE.name, entry[DisconnectVoteState.PHASE_FIELD])
+    assertFalse(DisconnectVoteState.VERDICT_FIELD in entry)
     assertEquals(
-      closesAt + 90_000L,
+      late + 30_000L,
       entry[DisconnectVoteState.DEADLINE_FIELD],
-      "the recorded bound is the close plus the ruled pause",
+      "the repeated ballot runs its ruled 30 s from this poll",
     )
   }
 
@@ -375,6 +393,153 @@ class DisconnectVoteFlowTest {
       emptyMap(),
     ) as DisconnectVoteFlow.Step.NoWrite
     assertEquals(DisconnectVoteFlow.Reason.NOT_YET_DUE, step.reason)
+  }
+
+  @Test
+  fun theEighthDetectionReplacesPermanentlyAndTheSeventhDoesNot() {
+    // Episode 7: an ordinary borrowal — detected, held, ballot opened.
+    val seventh = DisconnectVoteFlow.step(
+      matchFields(episodes = mapOf("p2" to 6)),
+      anchor,
+      hearts("u2" to anchor - 90_000L),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(mapOf("p2" to 7), seventh.episodes)
+    assertTrue(seventh.replacedUids.isEmpty())
+    assertEquals(
+      DisconnectVotePhase.VOTE.name,
+      entryOf(seventh.marker, "p2")[DisconnectVoteState.PHASE_FIELD],
+    )
+
+    // Episode 8 (left and re-entered past seven times): permanent at once —
+    // no ballot, no verdict, recorded on the flow's own provenance list.
+    val eighth = DisconnectVoteFlow.step(
+      matchFields(episodes = mapOf("p2" to 7)),
+      anchor,
+      hearts("u2" to anchor - 90_000L),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(DisconnectVoteFlow.Action.REPLACED, eighth.action)
+    assertEquals(listOf("u2"), eighth.replacedUids)
+    assertEquals(mapOf("p2" to 8), eighth.episodes)
+    val entry = entryOf(eighth.marker, "p2")
+    assertEquals(DisconnectVotePhase.REPLACED.name, entry[DisconnectVoteState.PHASE_FIELD])
+    assertEquals(anchor, entry[DisconnectVoteState.DEADLINE_FIELD])
+    assertFalse(DisconnectVoteState.VERDICT_FIELD in entry, "the exclusion has no ballot to verdict")
+  }
+
+  @Test
+  fun aFreshHeartbeatSweepsASettledHoldInsideTheSamePass() {
+    // After a CONTINUE close the seat sits in HOLD, reclaimable. If the
+    // owner's heartbeat is fresh again the resolver itself ends the
+    // borrowal — no restore call needed, and the episode count stands.
+    val settled = entry(
+      DisconnectVotePhase.HOLD, "p2",
+      verdict = DisconnectVoteStatus.CONTINUE,
+    )
+    val step = DisconnectVoteFlow.step(
+      matchFields(vote = mapOf("p2" to settled), episodes = mapOf("p2" to 3)),
+      anchor,
+      hearts(),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(DisconnectVoteFlow.Action.RESTORED, step.action)
+    assertFalse("p2" in step.marker)
+    assertTrue(step.episodes.isEmpty(), "a sweep detects nothing — the counters are untouched")
+  }
+
+  @Test
+  fun aSettledHoldStillRestoresThroughTheOwnerCall() {
+    val settled = entry(
+      DisconnectVotePhase.HOLD, "p2",
+      verdict = DisconnectVoteStatus.NO_AGREEMENT,
+    )
+    val restored = DisconnectVoteFlow.restore(
+      matchFields(vote = mapOf("p2" to settled)), "u2",
+    ) as DisconnectVoteFlow.Restore.Restored
+    assertEquals("p2", restored.seatId)
+    assertFalse("p2" in restored.marker)
+  }
+
+  @Test
+  fun revoteDuringThePauseReopensTheBallotAndKeepsThePause() {
+    val fields = matchFields(vote = mapOf("p2" to grantedWait("p2")))
+    val reopened = DisconnectVoteFlow.revote(fields, "u1", anchor + 10_000L)
+      as DisconnectVoteFlow.Revote.Reopened
+    assertEquals("p2", reopened.seatId)
+    assertEquals(anchor + 40_000L, reopened.deadlineMillis)
+    assertEquals(listOf("u1", "u3", "u4"), reopened.ballotDeletes)
+    val entry = entryOf(reopened.marker, "p2")
+    assertEquals(
+      DisconnectVotePhase.WAIT.name,
+      entry[DisconnectVoteState.PHASE_FIELD],
+      "the entry stays in WAIT — the pause holds while the ballot runs",
+    )
+    assertEquals(anchor + 120_000L, entry[DisconnectVoteState.DEADLINE_FIELD])
+    assertEquals(anchor + 40_000L, entry[DisconnectVoteState.REVOTE_DEADLINE_FIELD])
+
+    // The subject cannot reopen its own ballot; a second press while the
+    // reopened ballot runs answers ALREADY_OPEN and rewrites nothing.
+    val subjectPress = DisconnectVoteFlow.revote(fields, "u2", anchor + 10_000L)
+      as DisconnectVoteFlow.Revote.NoWrite
+    assertEquals(DisconnectVoteFlow.Reason.NOT_ELIGIBLE, subjectPress.reason)
+    val againPress = DisconnectVoteFlow.revote(
+      matchFields(vote = mapOf("p2" to entry)), "u3", anchor + 11_000L,
+    ) as DisconnectVoteFlow.Revote.NoWrite
+    assertEquals(DisconnectVoteFlow.Reason.ALREADY_OPEN, againPress.reason)
+  }
+
+  @Test
+  fun castingCountsInsideAReopenedPauseBallot() {
+    val waiting = grantedWait("p2").toMutableMap().apply {
+      put(DisconnectVoteState.REVOTE_DEADLINE_FIELD, anchor + 10_000L)
+    }
+    val recorded = DisconnectVoteFlow.cast(
+      matchFields(vote = mapOf("p2" to waiting)),
+      "u3", DisconnectVoteChoice.CONTINUE, anchor + 5_000L, hasExistingBallot = false,
+    ) as DisconnectVoteFlow.Cast.Recorded
+    assertEquals(
+      3,
+      entryOf(recorded.marker, "p2")[DisconnectVoteState.ANSWERED_FIELD],
+      "the reopened ballot counts like any ballot (2 granted + this one)",
+    )
+  }
+
+  @Test
+  fun aReopenedBallotExtendsThePauseUntilItSettles() {
+    val waiting = entry(
+      DisconnectVotePhase.WAIT, "p2",
+      deadline = anchor + 90_000L,
+      verdict = DisconnectVoteStatus.WAIT,
+      revoteDeadline = anchor + 100_000L,
+    )
+    val fields = matchFields(vote = mapOf("p2" to waiting))
+    assertEquals(
+      5_000L,
+      TimeoutResolution.disconnectPauseRemaining(fields, anchor + 95_000L),
+      "past the pause's own bound the reopened ballot still holds the table",
+    )
+    assertNull(TimeoutResolution.disconnectPauseRemaining(fields, anchor + 100_000L))
+  }
+
+  @Test
+  fun aManualPauseHoldsTheDisconnectBallotQueued() {
+    val manual = mapOf<String, Any?>(
+      "phase" to "VOTE",
+      "deadlineMillis" to anchor + 30_000L,
+    )
+    val step = DisconnectVoteFlow.step(
+      matchFields(manualPause = manual),
+      anchor,
+      hearts("u2" to anchor - 90_000L),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(DisconnectVoteFlow.Action.HELD, step.action)
+    assertEquals(
+      DisconnectVotePhase.HOLD.name,
+      entryOf(step.marker, "p2")[DisconnectVoteState.PHASE_FIELD],
+      "detected and queued — but no ballot opens over a Manual Pause vote",
+    )
   }
 
   // ── who is asked ─────────────────────────────────────────────────────
@@ -670,10 +835,16 @@ class DisconnectVoteFlowTest {
     assertEquals(
       setOf(
         DisconnectVoteState.VOTE_FIELD,
+        DisconnectVoteState.EPISODES_FIELD,
         "version",
         "updatedAt",
       ),
       written.keys,
+    )
+    assertEquals(
+      mapOf("p2" to 1),
+      written[DisconnectVoteState.EPISODES_FIELD],
+      "the detection's episode is persisted with the marker",
     )
     assertEquals(8, written["version"])
     val entry = entryOf(markerOf(written)!!, "p2")
@@ -686,11 +857,11 @@ class DisconnectVoteFlowTest {
   }
 
   @Test
-  fun theCloseRidesOneWriteWithItsBallotsAndTheReplacementList() = runTest {
+  fun theCloseRidesOneWriteWithItsBallots() = runTest {
     val closesAt = anchor + 30_000L
     val db = FakeDb(
       doc = matchFields(vote = mapOf("p2" to openVote("p2", closesAt = closesAt)), version = 3),
-      hearts = hearts(),
+      hearts = hearts("u2" to anchor - 90_000L),
       ballots = mapOf(
         "u1" to ballot("p2", DisconnectVoteChoice.WAIT),
         "u3" to ballot("p2", DisconnectVoteChoice.WAIT),
@@ -711,19 +882,25 @@ class DisconnectVoteFlowTest {
       "every ballot ends with the vote that owned it",
     )
 
-    // The second pass — the pause ended — records the replacement on the
-    // flow's OWN list, appending to whatever the list already held.
-    val ended = FakeDb(doc = matchFields(vote = mapOf("p2" to entry), replaced = listOf("u0")))
-    val replaced = resolveDisconnectOnce(
+    // The second pass — the pause expired — REPEATS the ballot and writes
+    // no replacement: the provenance list is untouched (2026-12-13).
+    val ended = FakeDb(
+      doc = matchFields(vote = mapOf("p2" to entry), replaced = listOf("u0")),
+      hearts = hearts("u2" to anchor - 90_000L),
+    )
+    val repeated = resolveDisconnectOnce(
       ended,
       fakeRequest("u2"),
       DecisionClock { closesAt + 90_000L },
     )
-    assertEquals(DisconnectVoteFlow.Action.REPLACED, replaced["action"])
-    assertEquals(
-      listOf("u0", "u2"),
-      ended.written!![DisconnectVoteState.REPLACED_UIDS_FIELD],
+    assertEquals(DisconnectVoteFlow.Action.REVOTED, repeated["action"])
+    assertFalse(
+      DisconnectVoteState.REPLACED_UIDS_FIELD in ended.written!!,
+      "expiry never replaces — the list keeps only what it already held",
     )
+    val repeatedEntry = entryOf(markerOf(ended.written!!)!!, "p2")
+    assertEquals(DisconnectVotePhase.VOTE.name, repeatedEntry[DisconnectVoteState.PHASE_FIELD])
+    assertEquals(closesAt + 90_000L + 30_000L, repeatedEntry[DisconnectVoteState.DEADLINE_FIELD])
     assertTrue(ended.deletedBallots.isEmpty())
   }
 
@@ -842,6 +1019,26 @@ class DisconnectVoteFlowTest {
     assertEquals(listOf("u1", "u3", "u4"), db.deletedBallots)
   }
 
+  @Test
+  fun aRevoteReopensTheBallotInsideThePauseInOneWrite() = runTest {
+    val db = FakeDb(
+      doc = matchFields(vote = mapOf("p2" to grantedWait("p2")), version = 9),
+      hearts = hearts("u2" to anchor - 90_000L),
+    )
+
+    val response = revoteDisconnectOnce(db, fakeRequest("u1"), DecisionClock { anchor + 10_000L })
+
+    assertEquals(true, response["changed"])
+    assertEquals(DisconnectVoteFlow.Action.REVOTED, response["action"])
+    assertEquals("p2", response["seatId"])
+    assertEquals(30_000L, response["retryAfterMillis"])
+    assertEquals(10, db.written!!["version"])
+    val entry = entryOf(markerOf(db.written!!)!!, "p2")
+    assertEquals(DisconnectVotePhase.WAIT.name, entry[DisconnectVoteState.PHASE_FIELD])
+    assertEquals(anchor + 40_000L, entry[DisconnectVoteState.REVOTE_DEADLINE_FIELD])
+    assertEquals(listOf("u1", "u3", "u4"), db.deletedBallots)
+  }
+
   // ── the pause the decision machine obeys ─────────────────────────────
 
   @Test
@@ -891,6 +1088,32 @@ class DisconnectVoteFlowTest {
         assertNull(TimeoutResolution.disconnectPauseRemaining(fields, anchor))
       }
     }
+
+    // The Manual Pause pause is read the same way (2026-12-13): a granted
+    // WAIT stops time, a ballot does not, and RANKED never pauses.
+    val manualWait = mapOf<String, Any?>(
+      "phase" to "WAIT",
+      "deadlineMillis" to anchor + 90_000L,
+      "verdict" to "WAIT",
+    )
+    val manualFields = matchFields(manualPause = manualWait)
+    assertEquals(90_000L, TimeoutResolution.manualPauseRemaining(manualFields, anchor))
+    assertEquals(90_000L, TimeoutResolution.pauseRemaining(manualFields, anchor))
+    assertNull(TimeoutResolution.pauseRemaining(manualFields, anchor + 90_000L))
+    val manualBallot = mapOf<String, Any?>(
+      "phase" to "VOTE",
+      "deadlineMillis" to anchor + 30_000L,
+    )
+    assertNull(
+      TimeoutResolution.manualPauseRemaining(matchFields(manualPause = manualBallot), anchor),
+      "a Manual Pause ballot runs over a live table — only its WAIT pauses",
+    )
+    assertNull(
+      TimeoutResolution.manualPauseRemaining(
+        matchFields(mode = "RANKED", manualPause = manualWait), anchor,
+      ),
+      "RANKED never pauses (the mode gate)",
+    )
   }
 
   /**

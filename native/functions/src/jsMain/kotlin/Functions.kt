@@ -12,6 +12,7 @@ import com.estemshan.engine.Dealer
 import com.estemshan.functions.AccountDeletion
 import com.estemshan.functions.AdminAccountDeletionDb
 import com.estemshan.functions.AdminDisconnectVoteDb
+import com.estemshan.functions.AdminManualPauseDb
 import com.estemshan.functions.AdminRoomNamesDb
 import com.estemshan.functions.AdminSettlementDb
 import com.estemshan.functions.AdminTimeoutDb
@@ -20,9 +21,13 @@ import com.estemshan.functions.HttpsError
 import com.estemshan.functions.CallableAuth
 import com.estemshan.functions.DecisionClock
 import com.estemshan.functions.castDisconnectOnce
+import com.estemshan.functions.castManualPauseOnce
 import com.estemshan.functions.onCall
 import com.estemshan.functions.reclaimOnce
+import com.estemshan.functions.openManualPauseOnce
 import com.estemshan.functions.resolveDisconnectOnce
+import com.estemshan.functions.resolveManualPauseOnce
+import com.estemshan.functions.revoteDisconnectOnce
 import com.estemshan.functions.resolveTimeoutOnce
 import com.estemshan.functions.restoreDisconnectOnce
 import com.estemshan.functions.roomNamesOnce
@@ -160,9 +165,11 @@ val reclaimInactiveSeat = onCall { request ->
  * S74 runtime (DEC-DISC-01; A5.2/A5.3) — the disconnect flow's driver. Any
  * seated client polls this bounded callable, and EVERY transition happens
  * here: a seat whose `players/{uid}.lastSeenAt` is frozen past the staleness
- * threshold is detected and bot-held from that instant, the single 30 s
- * ballot opens, a due ballot closes on the decided majority, a granted WAIT
- * pause ends in the replacement record, and a later queued seat's ballot
+ * threshold is detected and bot-held from that instant (counted on
+ * `disconnectEpisodes`; the eighth detection replaces permanently), the
+ * single 30 s ballot opens, a due ballot closes on the decided majority
+ * (CONTINUE / NO_AGREEMENT settling reclaimably in HOLD), a granted WAIT
+ * pause repeats its ballot at expiry, and a later queued seat's ballot
  * opens when the table is free. ROOM and UNRANKED only — in RANKED the
  * question is never asked and the answer is a terminal NOT_APPLICABLE with no
  * retry.
@@ -199,13 +206,71 @@ val castDisconnectVote = onCall { request ->
 }
 
 /**
+ * 2026-12-13 overhaul — "Continue with bot" during a granted WAIT pause.
+ * One eligible human reopens the same 30 s ballot immediately; the pause
+ * stays in force while it runs, and only a CONTINUE / NO_AGREEMENT close
+ * resumes play (the seat settling in HOLD, reclaimable). A WAIT win grants
+ * a fresh 90 s from the new close.
+ */
+@JsExport
+@JsName("revoteDisconnectVote")
+val revoteDisconnectVote = onCall { request ->
+  SettleScope.promise {
+    toPlain(revoteDisconnectOnce(AdminDisconnectVoteDb(), request, ServerClock))
+  }
+}
+
+/**
+ * Manual Pause vote (owner ruling 2026-12-13) — the gear "Pause" entry
+ * point, and during a granted pause its continue-playing button (the same
+ * call reopens the ballot; the pause holds until it settles). ROOM and
+ * UNRANKED only; refused while a disconnect ballot/pause, a Restart Round
+ * vote, or a Vote Kick vote holds the table.
+ */
+@JsExport
+@JsName("openManualPauseVote")
+val openManualPauseVote = onCall { request ->
+  SettleScope.promise {
+    toPlain(openManualPauseOnce(AdminManualPauseDb(), request, ServerClock))
+  }
+}
+
+/**
+ * Manual Pause vote — one eligible human's answer to the open ballot
+ * («نوقف الماتش؟»). First answer stands; casting settles nothing — the
+ * majority is the resolver's close.
+ */
+@JsExport
+@JsName("castManualPauseVote")
+val castManualPauseVote = onCall { request ->
+  SettleScope.promise {
+    toPlain(castManualPauseOnce(AdminManualPauseDb(), request, ServerClock))
+  }
+}
+
+/**
+ * Manual Pause vote — the resolver poll any seated client may drive:
+ * closes a due ballot (WAIT grants the bounded 90 s pause from its close;
+ * anything else clears the marker) and repeats the ballot when a granted
+ * pause expires.
+ */
+@JsExport
+@JsName("resolveManualPauseVote")
+val resolveManualPauseVote = onCall { request ->
+  SettleScope.promise {
+    toPlain(resolveManualPauseOnce(AdminManualPauseDb(), request, ServerClock))
+  }
+}
+
+/**
  * S74 runtime — the owner's reconnect. The seat is derived from the caller's
  * verified uid through the document's own `seats` map, so a restore can
- * return nothing but its own seat and never names one. Reclaimable exactly
- * while the table waits — the whole 30 s ballot and any granted 90 s pause —
- * and a borrowal is never a departure: no charge, no counter, no removal list
- * is touched. A seat whose waiting already ended answers `REPLACED` and
- * writes nothing.
+ * return nothing but its own seat and never names one. Reclaimable while
+ * the flow holds it — the whole ballot, any granted pause, and after a
+ * settled CONTINUE close in HOLD — and a borrowal is never a departure: no
+ * charge, no counter (the episode count stays), no removal list is touched.
+ * Only the eighth-episode exclusion (or a legacy replaced entry) answers
+ * `REPLACED` and writes nothing.
  */
 @JsExport
 @JsName("restoreDisconnectedSeat")

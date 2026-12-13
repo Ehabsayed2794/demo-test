@@ -310,7 +310,7 @@ class RestartVoteService(
   private fun hasLiveDisconnectBallot(match: MatchDoc): Boolean =
     match.disconnectVote.values.any {
       it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
-    }
+    } || match.manualPause != null
 
   /**
    * Expired-ballot settlement: resolve against the CURRENT electorate —

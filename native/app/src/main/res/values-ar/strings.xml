@@ -94,6 +94,7 @@
   <string name="online_disconnect_continue">كمّل بالبوت</string>
   <string name="online_disconnect_wait">استنّى</string>
   <string name="online_disconnect_waiting">بنتسنّى %1$d ثانية</string>
+  <string name="pause_vote_title">نوقف الماتش؟</string>
   <string name="online_takeover_removed">اتشال مقعدك بعد غياب متكرر.</string>
   <string name="online_leave_confirm_title">عايز تسيب المباراة؟</string>
   <string name="online_leave_confirm_body">هيتحسب إنك سيبت.</string>

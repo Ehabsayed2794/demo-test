@@ -145,6 +145,7 @@ external interface WriteBatch {
 
 external object FieldValue {
   fun serverTimestamp(): Any
+  fun delete(): Any
   /**
    * S61 Stage 1: the decision writes append to the round's append-only logs
    * (biddingLog/cardLog) the same way MatchService does — never a full-array

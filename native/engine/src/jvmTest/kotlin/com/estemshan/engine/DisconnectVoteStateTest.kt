@@ -2,6 +2,7 @@ package com.estemshan.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,9 +148,44 @@ class DisconnectVoteStateTest {
         vote(DisconnectVotePhase.WAIT, seat = "p1").toFields() + (DisconnectVoteState.VERDICT_FIELD to "CONTINUE"),
       ),
     )
-    assertNull(
-      "a replacement without its verdict is a contradiction",
+    // 2026-12-13 ruling: the eighth-episode exclusion replaces with no
+    // ballot and therefore no verdict — that shape must now parse.
+    assertNotNull(
+      "a replacement without its verdict parses (eighth-episode exclusion)",
       DisconnectVoteState.parse("p1", vote(DisconnectVotePhase.REPLACED, seat = "p1").toFields() - DisconnectVoteState.VERDICT_FIELD),
+    )
+    assertNotNull(
+      "a hold carrying its last verdict parses (CONTINUE returns to HOLD)",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.HOLD, seat = "p1").toFields() +
+          (DisconnectVoteState.VERDICT_FIELD to "CONTINUE"),
+      ),
+    )
+    // 2026-12-13: a reopened ballot inside the pause rides the WAIT entry.
+    assertNotNull(
+      "a wait carrying a revote bound parses",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.WAIT, seat = "p1").toFields() +
+          (DisconnectVoteState.REVOTE_DEADLINE_FIELD to 125_000L),
+      ),
+    )
+    assertNull(
+      "a revote bound outside WAIT is a contradiction",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.VOTE, seat = "p1").toFields() +
+          (DisconnectVoteState.REVOTE_DEADLINE_FIELD to 125_000L),
+      ),
+    )
+    assertNull(
+      "a hold carrying a WAIT verdict is a contradiction (WAIT grants the pause)",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.HOLD, seat = "p1").toFields() +
+          (DisconnectVoteState.VERDICT_FIELD to "WAIT"),
+      ),
     )
     assertNull(
       "more answers than the table has humans is a contradiction",

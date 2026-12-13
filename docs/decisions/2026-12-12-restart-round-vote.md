@@ -65,13 +65,16 @@ warning sentence quotes 2 Koz for being kicked.
   caption anywhere (owner: no unnecessary text).
 - The gear penalty warning sentence is cancelled entirely (owner); the
   `gear_penalty_warning` string was removed in the review-fix commit.
-- Manual Pause (design-ahead, not in code): the pause vote opens
-  automatically when a player disconnects (existing disconnect flow) and
-  manually from the gear menu; every human votes; majority = the
-  disconnect-vote rule (2 of 3 eligible humans, held seat excluded);
-  frequency unlimited. WAIT pauses 90 s, the vote repeats at expiry, and
-  a Continue-with-bot button during the pause opens the same 30 s vote to
-  resume immediately with the Create-Game-configured bot.
+- Manual Pause: the pause vote opens automatically when a player
+  disconnects (existing disconnect flow) and manually from the gear menu;
+  every human votes; majority = the disconnect-vote rule generalized
+  (at least two on one side and strictly more than the other; held seat
+  excluded); frequency unlimited. WAIT pauses 90 s, the vote repeats at
+  expiry, and a Continue-with-bot button during a disconnect pause opens
+  the same 30 s vote. IMPLEMENTED 2026-12-13 under the disconnect overhaul
+  (CANONICAL_RULES Amendment A9; `docs/decisions/2026-12-13-disconnect-pause-overhaul.md`),
+  which also cancelled permanent replacement by disconnect alone (only the
+  eighth detected episode, or the 7th takeover, replaces permanently).
 - Overlays design: identical screens in ROOM/RANKED/UNRANKED/Play-vs-AI;
   mode-gated controls render dimmed + disabled (no reason text), never
   hidden. The topbar ↻ restart button is removed in the overlays design

@@ -234,7 +234,7 @@ suspend fun resolveTimeoutOnce(
   // pre-check's answer is unchanged for every document where the condition is
   // false, which is every document the runtime can produce today (see
   // [TimeoutResolution.seventhTakeoverOverdue]).
-  if (TimeoutResolution.disconnectPauseRemaining(fields, clock.nowMillis()) != null) {
+  if (TimeoutResolution.pauseRemaining(fields, clock.nowMillis()) != null) {
     val paused = db.transact { tx ->
       evaluatePausedTerminal(tx, matchId, clock)
     }
@@ -272,12 +272,12 @@ suspend fun resolveTimeoutOnce(
     // transaction gets the same read-only look at the WAIT seat's 7th-takeover
     // condition first; only an undue condition falls through to the pause
     // answer below.
-    if (TimeoutResolution.disconnectPauseRemaining(fresh, clock.nowMillis()) != null) {
+    if (TimeoutResolution.pauseRemaining(fresh, clock.nowMillis()) != null) {
       evaluatePausedTerminal(tx, matchId, clock, committed = fresh)?.let { return@transact it }
-      TimeoutResolution.disconnectPauseRemaining(fresh, clock.nowMillis())?.let { remaining ->
+      TimeoutResolution.pauseRemaining(fresh, clock.nowMillis())?.let { remaining ->
         return@transact noWriteResponse(
           Reason.NOT_YET_EXPIRED,
-          "resolveDecisionTimeout: the match is paused for a disconnect vote.",
+          "resolveDecisionTimeout: the match is paused.",
           retryAfterMillis = remaining,
         )
       }
@@ -602,10 +602,10 @@ private suspend fun evaluatePausedTerminal(
       return seventhTakeoverRemovalResponse(matchId, waitSeat, waitUid)
     }
   }
-  TimeoutResolution.disconnectPauseRemaining(fresh, clock.nowMillis())?.let { remaining ->
+  TimeoutResolution.pauseRemaining(fresh, clock.nowMillis())?.let { remaining ->
     return noWriteResponse(
       Reason.NOT_YET_EXPIRED,
-      "resolveDecisionTimeout: the match is paused for a disconnect vote.",
+      "resolveDecisionTimeout: the match is paused.",
       retryAfterMillis = remaining,
     )
   }

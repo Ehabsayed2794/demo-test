@@ -2,6 +2,7 @@ package com.estemshan.functions
 
 import com.estemshan.engine.DisconnectVoteChoice
 import com.estemshan.engine.DisconnectVoteState
+import com.estemshan.engine.RestartRound
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -167,6 +168,12 @@ suspend fun resolveDisconnectOnce(
     for (candidate in DisconnectVoteFlow.candidates(fresh)) {
       hearts[candidate.uid] = tx.readLastSeenMillis(candidate.uid)
     }
+    // The owners of already-held seats too: a fresh heartbeat there ends the
+    // borrowal inside this pass (the step's sweep), most importantly after a
+    // settled CONTINUE close stranded the entry in HOLD.
+    for (uid in DisconnectVoteFlow.entryUids(fresh)) {
+      if (uid !in hearts) hearts[uid] = tx.readLastSeenMillis(uid)
+    }
     val due = DisconnectVoteFlow.dueBallot(fresh, now)
     val choices = LinkedHashMap<String, DisconnectVoteChoice>()
     if (due != null) {
@@ -191,6 +198,12 @@ suspend fun resolveDisconnectOnce(
           // the runtime records the fact, not the penalty.
           updates[DisconnectVoteState.REPLACED_UIDS_FIELD] =
             (replacedUids(fresh) + step.replacedUids).distinct()
+        }
+        if (step.episodes.isNotEmpty()) {
+          // The lifetime episode counters, replaced wholesale: the pure step
+          // parsed the committed map and incremented it, so this write is
+          // the full next value, never a partial merge a racer could lose.
+          updates[DisconnectVoteState.EPISODES_FIELD] = step.episodes
         }
         updates["version"] = ((fresh["version"] as? Number)?.toInt() ?: 0) + 1
         updates["updatedAt"] = FieldValue.serverTimestamp()
@@ -257,7 +270,10 @@ suspend fun castDisconnectOnce(
     // The two reads before the writes: the caller's own ballot (the
     // idempotency check) and nothing else — eligibility is derived from the
     // document, and the answer is written blind otherwise.
-    val liveSeat = DisconnectVoteState.liveBallot(fresh[DisconnectVoteState.VOTE_FIELD])?.seatId
+    val liveSeat = DisconnectVoteState.parseAll(fresh[DisconnectVoteState.VOTE_FIELD])
+      .values.sortedBy { it.seatId }
+      .firstOrNull { DisconnectVoteFlow.ballotDeadlineOf(it) != null }
+      ?.seatId
     val existing = if (liveSeat == null) null else tx.readBallot(matchId, uid)
     val hasExistingBallot =
       liveSeat != null && DisconnectVoteFlow.ballotChoice(existing, liveSeat) != null
@@ -280,6 +296,76 @@ suspend fun castDisconnectOnce(
         updates["updatedAt"] = FieldValue.serverTimestamp()
         tx.updateMatch(matchId, updates)
         castRecorded(matchId, cast.seatId, already = false)
+      }
+    }
+  }
+}
+
+// ── reopening the ballot during a granted pause ──────────────────────────
+
+/**
+ * "Continue with bot" during a granted WAIT pause: one eligible human asks
+ * for the ballot to reopen NOW instead of serving the rest of the 90 s. The
+ * pause stays in force while the reopened ballot runs; only its CONTINUE /
+ * NO_AGREEMENT close resumes play (the seat settling in HOLD, bot playing,
+ * still reclaimable). The seat and the caller's eligibility both come from
+ * the committed document — the caller names only the match.
+ */
+suspend fun revoteDisconnectOnce(
+  db: DisconnectVoteDb,
+  request: CallableRequest,
+  clock: DecisionClock,
+): Map<String, Any?> {
+  val data = dynamicToKotlin(request.data) as? Map<*, *>
+  val matchId = data?.get("matchId") as? String
+  if (matchId.isNullOrEmpty()) {
+    throw HttpsError("invalid-argument", "revoteDisconnectVote: matchId is required.")
+  }
+  val uid = CallableAuth.requireUid(request)
+
+  val fields = db.readMatch(matchId)
+    ?: throw HttpsError("not-found", "revoteDisconnectVote: match '$matchId' was not found.")
+  val players = TimeoutResolution.parsePlayers(fields)
+    ?: throw HttpsError(
+      "failed-precondition",
+      "revoteDisconnectVote: match '$matchId' is not a match document.",
+    )
+  if (uid !in players) {
+    throw HttpsError(
+      "permission-denied",
+      "revoteDisconnectVote: you are not a player in match '$matchId'.",
+    )
+  }
+
+  return db.transact { tx ->
+    val fresh = tx.readMatch(matchId)
+      ?: throw HttpsError("not-found", "revoteDisconnectVote: match '$matchId' was not found.")
+    val now = clock.nowMillis()
+    val restartVoteOpen = tx.readRestartVoteOpen(matchId, now)
+    when (val revote = DisconnectVoteFlow.revote(fresh, uid, now, restartVoteOpen = restartVoteOpen)) {
+      is DisconnectVoteFlow.Revote.NoWrite ->
+        disconnectNoWrite(revote.reason, revote.message, DisconnectVoteFlow.MIN_RETRY_AFTER_MILLIS)
+
+      is DisconnectVoteFlow.Revote.Reopened -> {
+        val updates = LinkedHashMap<String, Any?>()
+        updates[DisconnectVoteState.VOTE_FIELD] = revote.marker
+        updates["version"] = ((fresh["version"] as? Number)?.toInt() ?: 0) + 1
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        tx.updateMatch(matchId, updates)
+        for (voter in revote.ballotDeletes) {
+          tx.deleteBallot(matchId, voter)
+        }
+        buildMap {
+          put("ok", true)
+          put("changed", true)
+          put("matchId", matchId)
+          put("action", DisconnectVoteFlow.Action.REVOTED)
+          put("seatId", revote.seatId)
+          put(
+            "retryAfterMillis",
+            (revote.deadlineMillis - now).coerceAtLeast(DisconnectVoteFlow.MIN_RETRY_AFTER_MILLIS),
+          )
+        }
       }
     }
   }
@@ -337,7 +423,7 @@ suspend fun restoreDisconnectOnce(
       is DisconnectVoteFlow.Restore.Replaced ->
         restoreNoWrite(
           DisconnectVoteFlow.Reason.REPLACED,
-          "restoreDisconnectedSeat: the waiting ended — the seat is the bot's for the rest of the match.",
+          "restoreDisconnectedSeat: the seat was permanently replaced — the bot's for the rest of the match.",
         )
 
       is DisconnectVoteFlow.Restore.Restored -> {
@@ -490,8 +576,10 @@ class AdminDisconnectVoteDb : DisconnectVoteDb {
       @Suppress("UNCHECKED_CAST")
       val fields = dynamicToKotlin(snap.data()) as? Map<String, Any?> ?: return false
       if (fields["status"] != "OPEN") return false
-      val deadline = (fields["deadlineMillis"] as? Number)?.toLong() ?: return false
-      return nowMillis < deadline
+      // The deadline derives from the server-stamped createdAt (the stored
+      // document carries no deadline field since the 2026-12-13 refactor).
+      val createdAt = timestampToMillis(fields["createdAt"]) ?: return false
+      return nowMillis < createdAt + RestartRound.voteWindowSec * 1_000L
     }
 
     override fun updateMatch(matchId: String, updates: Map<String, Any?>) {

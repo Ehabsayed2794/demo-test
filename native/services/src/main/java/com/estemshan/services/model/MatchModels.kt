@@ -3,6 +3,7 @@ package com.estemshan.services.model
 import com.estemshan.engine.Card
 import com.estemshan.engine.DisconnectVotePhase
 import com.estemshan.engine.DisconnectVoteState
+import com.estemshan.engine.ManualPauseState
 import com.estemshan.engine.GameType
 import com.estemshan.engine.InactiveTakeover
 import com.estemshan.engine.MatchMode
@@ -361,6 +362,21 @@ data class MatchDoc(
    */
   val disconnectReplacedUids: List<String> = emptyList(),
   /**
+   * Disconnect overhaul (owner ruling 2026-12-13): per-seat detected
+   * disconnect-episode counts (`matches/{id}.disconnectEpisodes`), written
+   * by the resolver at every detection and never reset by a reclaim. The
+   * eighth episode permanently replaces the seat. Parsed fail-closed by
+   * [DisconnectVoteState.parseEpisodes]; absent ⇒ no episodes yet.
+   */
+  val disconnectEpisodes: Map<String, Int> = emptyMap(),
+  /**
+   * Manual Pause vote (owner ruling 2026-12-13): the one public marker
+   * (`matches/{id}.manualPause`) while a manual pause ballot or granted
+   * pause is live — the gear "Pause" vote. ROOM / UNRANKED only. Parsed
+   * fail-closed by [ManualPauseState.parse]; absent ⇒ no manual pause.
+   */
+  val manualPause: ManualPauseState? = null,
+  /**
    * S60 (D8): the 5-round same-target cooldown, verbatim
    * `failedVoteKickCooldown: { targetSeat, blockedUntilRound }`. Single
    * slot by spec. Absent ⇒ no live cooldown (no migration).
@@ -595,6 +611,8 @@ data class MatchDoc(
         disconnectVote = DisconnectVoteState.parseAll(fields["disconnectVote"]),
         disconnectReplacedUids = (fields["disconnectReplacedUids"] as? List<*>)
           ?.mapNotNull { it as? String } ?: emptyList(),
+        disconnectEpisodes = DisconnectVoteState.parseEpisodes(fields["disconnectEpisodes"]),
+        manualPause = ManualPauseState.parse(fields["manualPause"]),
         failedVoteKickCooldown = VoteKickCooldownData.fromFields(fields["failedVoteKickCooldown"]),
         currentMultiplier = (fields["currentMultiplier"] as? Long)?.toInt() ?: 1,
         biddingCycle = (fields["biddingCycle"] as? Long)?.toInt() ?: 0,

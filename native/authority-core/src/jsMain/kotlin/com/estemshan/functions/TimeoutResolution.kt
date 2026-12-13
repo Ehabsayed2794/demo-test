@@ -17,6 +17,8 @@ import com.estemshan.engine.KozCharge
 import com.estemshan.engine.LeaveMatch
 import com.estemshan.engine.LeaveReason
 import com.estemshan.engine.MAX_DASH_CALLS
+import com.estemshan.engine.ManualPausePhase
+import com.estemshan.engine.ManualPauseState
 import com.estemshan.engine.MatchMode
 import com.estemshan.engine.Play
 import com.estemshan.engine.PlayCard
@@ -574,8 +576,8 @@ object TimeoutResolution {
    * "the table waits for its player". The bound is the entry's own
    * [DisconnectVoteState.DEADLINE_FIELD] — a server stamp the resolver wrote —
    * and an expired pause returns null the moment it is overdue: the pause is
-   * bounded, never indefinite, even if no one has flipped the marker to
-   * `REPLACED` yet.
+   * bounded, never indefinite, even if no one has repeated the ballot yet
+   * (2026-12-13: expiry repeats the ballot instead of replacing).
    */
   fun disconnectPauseRemaining(fields: Map<String, Any?>, nowMillis: Long): Long? {
     if (!DisconnectVoteFlow.modeEligible(fields)) return null
@@ -585,6 +587,45 @@ object TimeoutResolution {
     val remaining = deadline - nowMillis
     if (remaining <= 0L) return null
     return remaining.coerceAtLeast(DisconnectVoteFlow.MIN_RETRY_AFTER_MILLIS)
+  }
+
+  /**
+   * Manual Pause (owner ruling 2026-12-13) — the pause a granted manual
+   * `WAIT` window is running, in millis remaining, or null when none is.
+   * The same bounded-stop semantics as the disconnect WAIT above, including
+   * a reopened ballot inside the pause extending the effective end to its
+   * own close. Mode-gated exactly like the disconnect pause (ROOM /
+   * UNRANKED only): a tampered marker on a RANKED document stops nothing.
+   */
+  fun manualPauseRemaining(fields: Map<String, Any?>, nowMillis: Long): Long? {
+    if (!ManualPauseFlow.modeEligible(fields)) return null
+    val state = ManualPauseState.parse(fields[ManualPauseState.FIELD]) ?: return null
+    if (state.phase != ManualPausePhase.WAIT) return null
+    val revoteEnd = state.revoteDeadlineMillis
+    val effectiveEnd = if (revoteEnd != null && revoteEnd > state.deadlineMillis) {
+      revoteEnd
+    } else {
+      state.deadlineMillis
+    }
+    val remaining = effectiveEnd - nowMillis
+    if (remaining <= 0L) return null
+    return remaining.coerceAtLeast(DisconnectVoteFlow.MIN_RETRY_AFTER_MILLIS)
+  }
+
+  /**
+   * The pause the decision machine must obey right now: the disconnect
+   * WAIT's remaining window, the Manual Pause's, or whichever ends sooner
+   * when both somehow sit on one document. One vote at a time keeps them
+   * from coexisting at runtime; the union is the fail-safe read.
+   */
+  fun pauseRemaining(fields: Map<String, Any?>, nowMillis: Long): Long? {
+    val disconnect = disconnectPauseRemaining(fields, nowMillis)
+    val manual = manualPauseRemaining(fields, nowMillis)
+    return when {
+      disconnect == null -> manual
+      manual == null -> disconnect
+      else -> minOf(disconnect, manual)
+    }
   }
 
   /**
