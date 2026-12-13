@@ -3,6 +3,7 @@ package com.estemshan.game.ui
 import android.Manifest
 import android.app.Activity
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,8 +76,14 @@ import com.estemshan.game.ui.quickmatch.QUICKMATCH_GRAPH
 import com.estemshan.game.ui.quickmatch.QuickMatchViewModel
 import com.estemshan.game.ui.quickmatch.quickMatchGraph
 import com.estemshan.game.ui.room.RoomScreen
+import com.estemshan.game.ui.room.RoomVoiceUiState
 import com.estemshan.game.ui.room.RoomVoiceViewModel
 import com.estemshan.game.ui.room.RoomViewModel
+import com.estemshan.game.ui.room.UiLanguage as RoomUiLanguage
+import com.estemshan.game.ui.room.WaitingRoomDesignScreen
+import com.estemshan.game.ui.room.WaitingRoomSeatUiState
+import com.estemshan.game.ui.room.WaitingRoomUiState
+import com.estemshan.game.ui.room.resolveSeatLabel
 import com.estemshan.game.ui.settings.DeleteAccountRoute
 import com.estemshan.game.ui.settings.SettingsRoute
 import com.estemshan.game.ui.settings.ThirdPartyNoticesRoute
@@ -375,37 +382,131 @@ fun EstemshanNav() {
           if (!micGranted) voiceVm.permissionNeeded()
           else voiceVm.start(code, me, players)
         }
+        // One permission-request behavior shared by both room surfaces: the
+        // old screen's Allow button and the redesign's own-mic press both
+        // funnel through the rationale dialog below.
+        val requestVoicePermission: () -> Unit = {
+          if (
+            activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+              activity,
+              Manifest.permission.RECORD_AUDIO,
+            )
+          ) {
+            showMicRationale.value = true
+          } else {
+            requestMic.launch(Manifest.permission.RECORD_AUDIO)
+          }
+        }
         EstemshanTheme {
-          RoomScreen(
-            state = roomState,
-            uid = uid,
-            onRefresh = roomVm::refresh,
-            // S27: the ready toggle IS the room's start — the primary tap.
-            onToggleReady = { sfx.tapped(); uid?.let { roomVm.toggleReady(it) } },
-            onLeave = {
-              voiceVm.close()
-              uid?.let { roomVm.leave(it) }
-              nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
-            },
-            // Part 2 (owner ruling 2026-12-09): the one name this client can
-            // read by rule. Other seats come from the server-side name source.
-            ownName = accountLabel,
-            voiceState = voiceState,
-            onVoicePermission = {
-              if (
-                activity != null &&
-                ActivityCompat.shouldShowRequestPermissionRationale(
-                  activity,
-                  Manifest.permission.RECORD_AUDIO,
-                )
-              ) {
-                showMicRationale.value = true
+          val room = roomState.room
+          if (room != null && uid != null && roomCode != null) {
+            // S08 redesign (WaitingRoomDesignScreen) is the open room surface
+            // once the room has loaded; the old RoomScreen remains the
+            // fallback for loading/gone, which the redesign has no surface
+            // for (same fallback pattern as the lobby redesign). Mic state
+            // is truthful since 0562649: Ready carries peerMicOn/ownMicOn/
+            // muteAllActive (LOCAL output mute only).
+            val voiceReady = voiceState as? RoomVoiceUiState.Ready
+            val guestName = stringResource(R.string.guest_name)
+            val designLanguage =
+              if (LocalConfiguration.current.locales[0].language == "ar") {
+                RoomUiLanguage.AR
               } else {
-                requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                RoomUiLanguage.EN
               }
-            },
-            onPushToTalk = voiceVm::setPushToTalk,
-          )
+            fun seatOf(player: String) = WaitingRoomSeatUiState(
+              name = resolveSeatLabel(
+                uid = player,
+                currentUid = uid,
+                ownName = accountLabel,
+                otherNames = roomState.playerNames,
+                guestName = guestName,
+              ),
+              ready = room.isReady(player),
+              isHost = player == room.creator,
+              micOn = voiceReady?.peerMicOn?.get(player) ?: false,
+            )
+            WaitingRoomDesignScreen(
+              state = WaitingRoomUiState(
+                language = designLanguage,
+                roomCode = roomCode,
+                you = WaitingRoomSeatUiState(
+                  name = resolveSeatLabel(
+                    uid = uid,
+                    currentUid = uid,
+                    ownName = accountLabel,
+                    otherNames = roomState.playerNames,
+                    guestName = guestName,
+                  ),
+                  ready = room.isReady(uid),
+                  isHost = uid == room.creator,
+                  micOn = voiceReady?.ownMicOn ?: false,
+                ),
+                others = room.players.filter { it != uid }.take(3).map { seatOf(it) },
+                youMicEnabled = voiceReady != null,
+                muteAllActive = voiceReady?.muteAllActive ?: false,
+                starting = room.canStart,
+                busy = roomState.busy,
+              ),
+              onLeaveClick = {
+                voiceVm.close()
+                roomVm.leave(uid)
+                nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
+              },
+              onCopyClick = { copyRoomCode(context, roomCode) },
+              onShareClick = {
+                sfx.tapped()
+                runCatching {
+                  context.startActivity(
+                    Intent.createChooser(
+                      Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, roomCode),
+                      null,
+                    ),
+                  )
+                }
+              },
+              onMuteAllClick = {
+                sfx.tapped()
+                voiceVm.setMuteAllActive(!(voiceReady?.muteAllActive ?: false))
+              },
+              // S27: the ready toggle IS the room's start — the primary tap.
+              onReadyToggleClick = { sfx.tapped(); roomVm.toggleReady(uid) },
+              onPushToTalk = { held ->
+                when {
+                  voiceReady != null -> voiceVm.setPushToTalk(held)
+                  // Not Ready because permission is still needed: pressing
+                  // the own mic asks for it, like the old Allow button.
+                  held && voiceState is RoomVoiceUiState.PermissionNeeded ->
+                    requestVoicePermission()
+                  else -> Unit
+                }
+              },
+              onRefresh = roomVm::refresh,
+              pollMatchId = room.matchId,
+            )
+          } else {
+            RoomScreen(
+              state = roomState,
+              uid = uid,
+              onRefresh = roomVm::refresh,
+              // S27: the ready toggle IS the room's start — the primary tap.
+              onToggleReady = { sfx.tapped(); uid?.let { roomVm.toggleReady(it) } },
+              onLeave = {
+                voiceVm.close()
+                uid?.let { roomVm.leave(it) }
+                nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
+              },
+              // Part 2 (owner ruling 2026-12-09): the one name this client can
+              // read by rule. Other seats come from the server-side name source.
+              ownName = accountLabel,
+              voiceState = voiceState,
+              onVoicePermission = requestVoicePermission,
+              onPushToTalk = voiceVm::setPushToTalk,
+            )
+          }
           if (showMicRationale.value) {
             AlertDialog(
               onDismissRequest = { showMicRationale.value = false },
