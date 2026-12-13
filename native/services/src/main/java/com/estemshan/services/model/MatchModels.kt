@@ -396,6 +396,14 @@ data class MatchDoc(
    * recorded yet (no migration).
    */
   val restartRequestRounds: Map<String, Int> = emptyMap(),
+  /**
+   * Restart Round vote (2026-12-12): how many restarts have EXECUTED in
+   * this match. Written only by RestartVoteService's PASSED settlement,
+   * in the same transaction as the round reset; absent in older docs ⇒ 0
+   * (no migration). Also the firestore.rules dispatch marker separating
+   * the reset write from the forward-only hand-deal write.
+   */
+  val restartCount: Int = 0,
 ) {
 
   /** The match is over, terminal: status never moves complete → anything. */
@@ -596,6 +604,7 @@ data class MatchDoc(
             val value = (v as? Long)?.toInt() ?: return@mapNotNull null
             key to value
           }?.toMap() ?: emptyMap(),
+        restartCount = (fields["restartCount"] as? Long)?.toInt() ?: 0,
       )
     }
   }

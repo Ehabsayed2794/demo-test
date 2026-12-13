@@ -1802,6 +1802,79 @@ service cloud.firestore {
                && leavingSeat in newData.botSeats;
       }
 
+      // Restart Round vote (owner ruling 2026-12-12): the request record
+      // and the PASSED round reset. Shape/membership/monotonicity only —
+      // unanimity math stays services-side (CEL cannot count voters), and
+      // the reset's legitimacy is the getAfter() PASSED proof below. The
+      // reset writes dealtRound BACKWARD (same-round re-deal), which the
+      // hand-deal validator forbids — hence the restartCount marker routes
+      // here FIRST in the dispatch (see isValidMatchUpdateDispatch).
+      function isValidRestartRequestWrite() {
+        let oldData = resource.data;
+        let newData = request.resource.data;
+        let requests = newData.get('restartRequestRounds', {});
+        return request.auth != null
+               && request.auth.uid in oldData.players
+               && newData.diff(oldData).affectedKeys().hasOnly(
+                    ['restartRequestRounds', 'version', 'updatedAt'])
+               && newData.version == oldData.version + 1
+               && requests is map
+               && requests.keys().hasOnly(oldData.seats.keys())
+               && requests.get('p1', 0) is int
+               && requests.get('p1', 0) >= 0
+               && requests.get('p1', 0) <= oldData.currentRound
+               && requests.get('p2', 0) is int
+               && requests.get('p2', 0) >= 0
+               && requests.get('p2', 0) <= oldData.currentRound
+               && requests.get('p3', 0) is int
+               && requests.get('p3', 0) >= 0
+               && requests.get('p3', 0) <= oldData.currentRound
+               && requests.get('p4', 0) is int
+               && requests.get('p4', 0) >= 0
+               && requests.get('p4', 0) <= oldData.currentRound;
+      }
+
+      function isValidRestartRoundWrite() {
+        let oldData = resource.data;
+        let newData = request.resource.data;
+        let requests = newData.get('restartRequestRounds', {});
+        let restartVote = getAfter(/databases/$(database)/documents/matches/$(matchId)/restartVote/current).data;
+        return request.auth != null
+               && request.auth.uid in oldData.players
+               && ('status' in oldData ? oldData.status != 'complete' : true)
+               && newData.diff(oldData).affectedKeys().hasOnly(
+                    ['biddingOpen', 'bids', 'lastBidSeat', 'biddingCycle', 'turn', 'cardPhase',
+                     'cardLog', 'biddingLog', 'gameState', 'restartCount',
+                     'restartRequestRounds', 'version', 'updatedAt'])
+               && newData.version == oldData.version + 1
+               && newData.restartCount == oldData.get('restartCount', 0) + 1
+               && newData.biddingOpen == true
+               && newData.biddingCycle == 0
+               && newData.lastBidSeat == null
+               && newData.turn == null
+               && newData.cardPhase == null
+               && newData.cardLog == []
+               && newData.biddingLog == []
+               && newData.gameState.keys().hasOnly(['initialized', 'dealtRound'])
+               && newData.gameState.initialized == true
+               && newData.gameState.dealtRound == oldData.currentRound - 1
+               && requests.keys().hasOnly(oldData.seats.keys())
+               && requests.get('p1', 0) is int
+               && requests.get('p1', 0) >= 0
+               && requests.get('p1', 0) <= oldData.currentRound
+               && requests.get('p2', 0) is int
+               && requests.get('p2', 0) >= 0
+               && requests.get('p2', 0) <= oldData.currentRound
+               && requests.get('p3', 0) is int
+               && requests.get('p3', 0) >= 0
+               && requests.get('p3', 0) <= oldData.currentRound
+               && requests.get('p4', 0) is int
+               && requests.get('p4', 0) >= 0
+               && requests.get('p4', 0) <= oldData.currentRound
+               && restartVote.status == 'PASSED'
+               && restartVote.roundOpened == oldData.currentRound;
+      }
+
     match /matches/{matchId} {
       // Player Hand Synchronization sprint (Architecture Gate-approved
       // Option A): structural validation for `MatchService.dealRound()`'s
@@ -2115,6 +2188,16 @@ service cloud.firestore {
       function isValidMatchUpdateDispatch() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
         return
+          // Restart Round (2026-12-12): the reset write carries gameState
+          // (dealtRound REWINDS for the same-round re-deal) and the request
+          // write carries only restartRequestRounds — both must route
+          // BEFORE the hand-deal branch below, whose forward-only
+          // dealtRound check would otherwise swallow the reset. The
+          // restartCount marker (only the reset writes it) discriminates;
+          // each validator's own hasOnly()/getAfter() checks remain the
+          // real gate.
+          ('restartCount' in affected) ? isValidRestartRoundWrite() :
+          ('restartRequestRounds' in affected) ? isValidRestartRequestWrite() :
           ('gameState' in affected) ? isValidHandDealCommit() :
           ('status' in affected) ? isValidMatchCompletion() :
           ('maxRounds' in affected) ? isValidRoundExtension() :
@@ -2558,6 +2641,116 @@ service cloud.firestore {
 
         allow create: if isValidNewVoteKick();
         allow update: if isValidVoteKickCast() || isValidVoteKickSweep() || isValidVoteKickReopen();
+        allow get: if request.auth != null && request.auth.uid in parentMatch().players;
+        allow list: if false;
+        allow delete: if false;
+      }
+
+      // ── matches/{matchId}/restartVote/{voteId} ────────────────────
+      // Restart Round vote (owner ruling 2026-12-12). One open vote at a
+      // time at "current" (the voteKick pattern): the initiator's ballot
+      // is YES from the open, bot-held seats hold no slot, the electorate
+      // is frozen in the slot keys, terminal statuses are final. The
+      // 15-second window is stored as deadlineMillis at open (bounded
+      // here against request.time with clock-skew tolerance); expiry is
+      // re-checked against request.time on the sweep shape. Majority
+      // math stays services-side — these validators check shape,
+      // membership, immutability, deadlines, and transitions only.
+      match /restartVote/{voteId} {
+        function parentMatch() {
+          return get(/databases/$(database)/documents/matches/$(matchId)).data;
+        }
+        function restartBots() {
+          return parentMatch().get('botSeats', []);
+        }
+        // The shared open shape: create opens it; a terminal→OPEN update
+        // replaces it with a fresh vote (version restarts at 1). A solo
+        // human electorate may open already PASSED (the initiator's
+        // auto-YES is the whole electorate) — PASSED at create is
+        // otherwise refused by the single-slot condition below.
+        function isValidRestartOpenShape(data) {
+          let parent = parentMatch();
+          return voteId == 'current'
+                 && data.matchId == matchId
+                 && (data.status == 'OPEN'
+                     || (data.status == 'PASSED' && data.votes.size() == 1))
+                 && data.version == 1
+                 && data.roundOpened == parent.currentRound
+                 && data.deadlineMillis is int
+                 && data.deadlineMillis > request.time.toMillis() - 5000
+                 && data.deadlineMillis <= request.time.toMillis() + 30000
+                 && parent.seats.get(data.initiatorSeat, null) == request.auth.uid
+                 && !(data.initiatorSeat in restartBots())
+                 && data.votes.get(data.initiatorSeat, 'ABSENT') == 'YES'
+                 && ((parent.seats.get('p1', null) != null && !('p1' in restartBots())) ? (data.initiatorSeat == 'p1' ? data.votes.get('p1', 'ABSENT') == 'YES' : data.votes.get('p1', 'ABSENT') == null) : !('p1' in data.votes))
+                 && ((parent.seats.get('p2', null) != null && !('p2' in restartBots())) ? (data.initiatorSeat == 'p2' ? data.votes.get('p2', 'ABSENT') == 'YES' : data.votes.get('p2', 'ABSENT') == null) : !('p2' in data.votes))
+                 && ((parent.seats.get('p3', null) != null && !('p3' in restartBots())) ? (data.initiatorSeat == 'p3' ? data.votes.get('p3', 'ABSENT') == 'YES' : data.votes.get('p3', 'ABSENT') == null) : !('p3' in data.votes))
+                 && ((parent.seats.get('p4', null) != null && !('p4' in restartBots())) ? (data.initiatorSeat == 'p4' ? data.votes.get('p4', 'ABSENT') == 'YES' : data.votes.get('p4', 'ABSENT') == null) : !('p4' in data.votes))
+                 && data.keys().hasOnly(['matchId', 'initiatorSeat', 'votes', 'status', 'roundOpened', 'deadlineMillis', 'version']);
+        }
+        // ── create (RestartVoteService.openRestartVote()) ───────────
+        function isValidNewRestartVote() {
+          return request.auth != null && isValidRestartOpenShape(request.resource.data);
+        }
+        // ── update, shape 1 (RestartVoteService.castRestartVote()) ──
+        // Casts exactly ONE eligible seat's own, currently-null vote.
+        // LOCKED once cast. Terminal moves ride this same write.
+        function isValidRestartCast() {
+          let parent = parentMatch();
+          let oldData = resource.data;
+          let newData = request.resource.data;
+          let actingSeat =
+            (parent.seats.get('p1', null) == request.auth.uid) ? 'p1' :
+            (parent.seats.get('p2', null) == request.auth.uid) ? 'p2' :
+            (parent.seats.get('p3', null) == request.auth.uid) ? 'p3' :
+            (parent.seats.get('p4', null) == request.auth.uid) ? 'p4' : null;
+          let newVal = actingSeat == null ? null : newData.votes.get(actingSeat, null);
+          return request.auth != null
+                 && oldData.status == 'OPEN'
+                 && request.time.toMillis() < oldData.deadlineMillis
+                 && actingSeat != null
+                 && actingSeat in oldData.votes
+                 && !(actingSeat in restartBots())
+                 && oldData.votes.get(actingSeat, 'UNSET') == null
+                 && (newVal == 'YES' || newVal == 'NO')
+                 && newData.diff(oldData).affectedKeys().hasOnly(['votes', 'status', 'version'])
+                 && newData.version == oldData.version + 1
+                 && (actingSeat == 'p1' || newData.votes.get('p1', null) == oldData.votes.get('p1', null))
+                 && (actingSeat == 'p2' || newData.votes.get('p2', null) == oldData.votes.get('p2', null))
+                 && (actingSeat == 'p3' || newData.votes.get('p3', null) == oldData.votes.get('p3', null))
+                 && (actingSeat == 'p4' || newData.votes.get('p4', null) == oldData.votes.get('p4', null))
+                 && (newData.status == 'OPEN' || newData.status == 'PASSED'
+                     || newData.status == 'FAILED_NO' || newData.status == 'FAILED_TIMEOUT');
+        }
+        // ── update, shape 2 (expiry settlement) ─────────────────────
+        // Any seated client may settle an overdue ballot (the rematch
+        // timeout shape): ballots are UNCHANGED by this write — a
+        // unanimous electorate may still PASS here, anything else still
+        // OPEN past its deadline is FAILED_TIMEOUT ("expired = no").
+        function isValidRestartSweep() {
+          let parent = parentMatch();
+          let oldData = resource.data;
+          let newData = request.resource.data;
+          return request.auth != null
+                 && request.auth.uid in parent.players
+                 && oldData.status == 'OPEN'
+                 && (request.time.toMillis() >= oldData.deadlineMillis
+                     || parent.status == 'complete')
+                 && (newData.status == 'PASSED' || newData.status == 'FAILED_TIMEOUT')
+                 && newData.diff(oldData).affectedKeys().hasOnly(['votes', 'status', 'version'])
+                 && newData.version == oldData.version + 1
+                 && newData.votes == oldData.votes;
+        }
+        // ── update, shape 3 (fresh vote over a terminal record) ─────
+        function isValidRestartReopen() {
+          let oldData = resource.data;
+          return request.auth != null
+                 && oldData.status != 'OPEN'
+                 && isValidRestartOpenShape(request.resource.data);
+        }
+
+        allow create: if isValidNewRestartVote();
+        allow update: if isValidRestartCast() || isValidRestartSweep() || isValidRestartReopen();
         allow get: if request.auth != null && request.auth.uid in parentMatch().players;
         allow list: if false;
         allow delete: if false;

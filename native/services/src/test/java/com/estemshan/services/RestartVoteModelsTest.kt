@@ -88,6 +88,13 @@ class RestartVoteModelsTest {
   fun absentRestartRequestsParseEmpty() {
     val doc = MatchDoc.fromFields(matchFields())!!
     assertEquals(emptyMap<String, Int>(), doc.restartRequestRounds)
+    assertEquals(0, doc.restartCount)
+  }
+
+  @Test
+  fun restartCountParsesWhenPresent() {
+    val doc = MatchDoc.fromFields(matchFields("restartCount" to 2L))!!
+    assertEquals(2, doc.restartCount)
   }
 
   @Test

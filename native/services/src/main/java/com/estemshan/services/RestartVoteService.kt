@@ -384,6 +384,7 @@ class RestartVoteService(
     "cardLog" to emptyList<CardLogEntry>(),
     "biddingLog" to emptyList<BiddingLogEntry>(),
     "gameState" to GameState(initialized = true, dealtRound = match.currentRound - 1).toFields(),
+    "restartCount" to (match.restartCount + 1),
   )
 
   private fun readMatch(
