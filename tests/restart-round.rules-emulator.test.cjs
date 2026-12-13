@@ -236,14 +236,23 @@ async function main() {
   // ════════════════════════════════════════════════════════════════
   // R6. the PASSED round reset on the parent
   // ════════════════════════════════════════════════════════════════
+  // The reset validator proves legitimacy via getAfter() on the vote doc,
+  // which is only defined inside a transaction — the service always writes
+  // the reset inside its transaction, so the test mirrors that exactly.
+  function resetTx(ctx, matchId, dealtRound) {
+    return ctx.firestore().runTransaction(async function (tx) {
+      tx.update(matchRef(ctx, matchId), resetWrite(dealtRound));
+    });
+  }
+
   await okSucceeds("R6.1 POSITIVE: the reset lands against a PASSED vote (dealtRound rewound)",
-    matchRef(A, ID.resetOk).update(resetWrite(2)));
+    resetTx(A, ID.resetOk, 2));
 
   await okFails("R6.2 NEGATIVE: the reset is refused while the vote is still OPEN",
-    matchRef(A, ID.resetOpen).update(resetWrite(2)));
+    resetTx(A, ID.resetOpen, 2));
 
   await okFails("R6.3 NEGATIVE: the reset is refused when dealtRound is not rewound",
-    matchRef(A, ID.resetWrong).update(resetWrite(3)));
+    resetTx(A, ID.resetWrong, 3));
 
   // ════════════════════════════════════════════════════════════════
   // R7. the pin — the rules and the recorded hash move together
