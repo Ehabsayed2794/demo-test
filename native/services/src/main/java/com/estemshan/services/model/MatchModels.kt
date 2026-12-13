@@ -388,6 +388,14 @@ data class MatchDoc(
    * MatchAdapter.FAST_CYCLE_UNPERSISTED), never silently reinterpreted.
    */
   val biddingCycle: Int = 0,
+  /**
+   * Restart Round vote (owner ruling 2026-12-12): the last round in which
+   * each seat REQUESTED a restart, written by RestartVoteService at open
+   * and consumed whatever the outcome — one request per player per round,
+   * the allowance returning next round. Absent in older docs ⇒ no request
+   * recorded yet (no migration).
+   */
+  val restartRequestRounds: Map<String, Int> = emptyMap(),
 ) {
 
   /** The match is over, terminal: status never moves complete → anything. */
@@ -582,6 +590,12 @@ data class MatchDoc(
         failedVoteKickCooldown = VoteKickCooldownData.fromFields(fields["failedVoteKickCooldown"]),
         currentMultiplier = (fields["currentMultiplier"] as? Long)?.toInt() ?: 1,
         biddingCycle = (fields["biddingCycle"] as? Long)?.toInt() ?: 0,
+        restartRequestRounds = (fields["restartRequestRounds"] as? Map<*, *>)?.entries
+          ?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val value = (v as? Long)?.toInt() ?: return@mapNotNull null
+            key to value
+          }?.toMap() ?: emptyMap(),
       )
     }
   }

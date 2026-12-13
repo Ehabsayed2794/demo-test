@@ -99,9 +99,9 @@ class VoteKickService(
   ): VoteKickOpenResult {
     require(matchId.isNotEmpty()) { "openVoteKick: matchId is required." }
     require(targetSeat.isNotEmpty()) { "openVoteKick: targetSeat is required." }
-    if (reason.isBlank()) {
-      throw ServiceException(INVALID_ARGUMENT, "openVoteKick: reason is required.")
-    }
+    // Reason is optional since the 2026-12-12 owner ruling (the Restart
+    // Round ruling: no reason required to open a vote); a blank reason is
+    // stored as-is and never blocks the open.
     val callingUid = auth.currentUid()
       ?: throw ServiceException(UNAUTHENTICATED, "openVoteKick: no signed-in user.")
     val matchRef = matches.document(matchId)

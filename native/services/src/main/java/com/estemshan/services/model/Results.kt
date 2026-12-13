@@ -113,6 +113,11 @@ object Reasons {
   const val VOTE_COOLDOWN_LIVE = "VOTE_COOLDOWN_LIVE"
   const val VOTE_ALREADY_OPEN = "VOTE_ALREADY_OPEN"
 
+  // Restart Round vote (owner ruling 2026-12-12) — gate denials, thrown.
+  const val RESTART_ALREADY_REQUESTED_THIS_ROUND = "RESTART_ALREADY_REQUESTED_THIS_ROUND"
+  const val RESTART_ROUND_NOT_ACTIVE = "RESTART_ROUND_NOT_ACTIVE"
+  const val RESTART_INITIATOR_INELIGIBLE = "RESTART_INITIATOR_INELIGIBLE"
+
   // S60: a permanently-removed uid attempting any match write. Distinct
   // from PERMISSION_DENIED so S40 (and clients) can name the removal.
   const val REMOVED_FROM_MATCH = "REMOVED_FROM_MATCH"
