@@ -267,6 +267,10 @@ async function main() {
 
   console.log("\n=== RESULTS ===\n" + pass + " passed, " + fail + " failed");
   if (fail > 0) process.exitCode = 1;
+  // Terminate every authenticated context (A/B/X above), otherwise their
+  // gRPC channels keep Node alive after the assertions finish and the
+  // runner kills this file as TIMED OUT (the phase3 suite's own pattern).
+  await testEnv.cleanup();
 }
 
 main().catch(function (e) {
