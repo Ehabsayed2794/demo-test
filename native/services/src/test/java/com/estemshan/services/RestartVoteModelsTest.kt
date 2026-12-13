@@ -21,7 +21,7 @@ class RestartVoteModelsTest {
       "votes" to mapOf("p1" to "YES", "p2" to null, "p3" to null, "p4" to null),
       "status" to "OPEN",
       "roundOpened" to 3L,
-      "deadlineMillis" to 1700000000000L,
+      "createdAt" to com.google.firebase.Timestamp(java.util.Date(1700000000000L)),
       "version" to 1L,
     )
     for ((k, v) in extra) base[k] = v
@@ -50,7 +50,7 @@ class RestartVoteModelsTest {
     assertEquals(mapOf("p1" to "YES", "p2" to null, "p3" to null, "p4" to null), doc.votes)
     assertEquals("OPEN", doc.status)
     assertEquals(3, doc.roundOpened)
-    assertEquals(1700000000000L, doc.deadlineMillis)
+    assertEquals(1700000000000L, doc.createdAtMillis)
     assertEquals(1, doc.version)
     assertEquals(setOf("p1"), doc.votedSeats())
     assertEquals(1, doc.yesCount())
@@ -68,7 +68,9 @@ class RestartVoteModelsTest {
     assertNull(RestartVoteDoc.fromFields(voteFields("initiatorSeat" to null)))
     assertNull(RestartVoteDoc.fromFields(voteFields("votes" to null)))
     assertNull(RestartVoteDoc.fromFields(voteFields("roundOpened" to null)))
-    assertNull(RestartVoteDoc.fromFields(voteFields("deadlineMillis" to null)))
+    // A missing createdAt still parses, with null millis (deadline never guessed).
+    val noStamp = RestartVoteDoc.fromFields(voteFields("createdAt" to null))!!
+    assertNull(noStamp.createdAtMillis)
     assertNull(RestartVoteDoc.fromFields(voteFields("status" to "BOGUS")))
   }
 

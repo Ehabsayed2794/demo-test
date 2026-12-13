@@ -7,12 +7,12 @@ import com.estemshan.engine.RestartChoice
  *
  * One vote at a time per match at `matches/{matchId}/restartVote/current`
  * (the Vote Kick single-doc pattern): the initiator's ballot is YES from
- * the open, bot-held seats hold no slot, the 15-second deadline is stored
- * on the document at open (`deadlineMillis`, computed from the opening
- * call's clock — the settlement paths re-derive expiry from it, never from
- * a second client clock), and terminal statuses are immutable. A PASSED
- * record is the match's authority for the round reset RestartVoteService
- * executed in the same transaction; nothing here fabricates scores.
+ * the open, bot-held seats hold no slot, and terminal statuses are
+ * immutable. The 15-second deadline derives from the server-stamped
+ * [createdAt] (the rematch pattern): expiry is re-derived from it on
+ * every read, never from a client clock. A PASSED record is the match's
+ * authority for the round reset RestartVoteService executed in the same
+ * transaction; nothing here fabricates scores.
  */
 data class RestartVoteDoc(
   val matchId: String,
@@ -20,8 +20,15 @@ data class RestartVoteDoc(
   val votes: Map<String, String?>,
   val status: String,
   val roundOpened: Int,
-  val deadlineMillis: Long,
   val version: Int,
+  /** The server timestamp the 15 s deadline derives from (createdAt +
+   *  RestartRound.voteWindowSec). Null while the serverTimestamp()
+   *  sentinel is still pending on a local cache — a deadline is never
+   *  guessed from a missing value. */
+  val createdAtMillis: Long? = null,
+  /** The serverTimestamp() sentinel at create time; null on later writes
+   *  (firestore.rules' deadline check reads only the stored value). */
+  val createdAt: Any? = null,
 ) {
 
   /** Seats that have cast (non-null slots only). */
@@ -39,7 +46,7 @@ data class RestartVoteDoc(
     "votes" to votes.toMap(),
     "status" to status,
     "roundOpened" to roundOpened,
-    "deadlineMillis" to deadlineMillis,
+    "createdAt" to createdAt,
     "version" to version,
   )
 
@@ -81,7 +88,6 @@ data class RestartVoteDoc(
         return null
       }
       val roundOpened = (fields["roundOpened"] as? Long)?.toInt() ?: return null
-      val deadlineMillis = fields["deadlineMillis"] as? Long ?: return null
       val version = (fields["version"] as? Long)?.toInt() ?: 0
       return RestartVoteDoc(
         matchId = matchId,
@@ -89,8 +95,10 @@ data class RestartVoteDoc(
         votes = votes,
         status = status,
         roundOpened = roundOpened,
-        deadlineMillis = deadlineMillis,
         version = version,
+        createdAtMillis = (fields["createdAt"] as? com.google.firebase.Timestamp)
+          ?.toDate()?.time,
+        createdAt = fields["createdAt"],
       )
     }
   }

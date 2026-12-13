@@ -28,6 +28,9 @@ const {
   assertSucceeds,
   assertFails
 } = require("@firebase/rules-unit-testing");
+const firebaseCompat = require("firebase/compat/app");
+require("firebase/compat/firestore");
+const FieldValue = firebaseCompat.firestore.FieldValue;
 var crypto = require("crypto");
 var fs = require("fs");
 
@@ -67,15 +70,14 @@ function baseMatch(botSeats) {
   };
 }
 
-function openVote(matchId, status, votes, deadlineMillis) {
+function openVote(matchId, status, votes) {
   return {
     matchId: matchId, initiatorSeat: "p1", votes: votes, status: status,
-    roundOpened: 3, deadlineMillis: deadlineMillis, version: 1
+    roundOpened: 3, createdAt: FieldValue.serverTimestamp(), version: 1
   };
 }
 
-var FUTURE = Date.now() + 15000;
-var PAST = Date.now() - 1000;
+var EXPIRED_STAMP = new Date(Date.now() - 20000);
 var ALL_NULL_BUT_P1_YES = { p1: "YES", p2: null, p3: null, p4: null };
 
 function resetWrite(dealtRound) {
@@ -144,16 +146,16 @@ async function main() {
     await seed(db, "matches/" + ID.resetWrong, baseMatch([]));
     await seed(db, "matches/" + ID.sweep + "/restartVote/current",
       { matchId: ID.sweep, initiatorSeat: "p1", votes: ALL_NULL_BUT_P1_YES,
-        status: "OPEN", roundOpened: 3, deadlineMillis: PAST, version: 1 });
+        status: "OPEN", roundOpened: 3, createdAt: EXPIRED_STAMP, version: 1 });
     await seed(db, "matches/" + ID.resetOk + "/restartVote/current",
       { matchId: ID.resetOk, initiatorSeat: "p1", votes: { p1: "YES", p2: "YES", p3: "YES", p4: "YES" },
-        status: "PASSED", roundOpened: 3, deadlineMillis: FUTURE, version: 4 });
+        status: "PASSED", roundOpened: 3, createdAt: FieldValue.serverTimestamp(), version: 4 });
     await seed(db, "matches/" + ID.resetOpen + "/restartVote/current",
       { matchId: ID.resetOpen, initiatorSeat: "p1", votes: ALL_NULL_BUT_P1_YES,
-        status: "OPEN", roundOpened: 3, deadlineMillis: FUTURE, version: 1 });
+        status: "OPEN", roundOpened: 3, createdAt: FieldValue.serverTimestamp(), version: 1 });
     await seed(db, "matches/" + ID.resetWrong + "/restartVote/current",
       { matchId: ID.resetWrong, initiatorSeat: "p1", votes: { p1: "YES", p2: "YES", p3: "YES", p4: "YES" },
-        status: "PASSED", roundOpened: 3, deadlineMillis: FUTURE, version: 4 });
+        status: "PASSED", roundOpened: 3, createdAt: FieldValue.serverTimestamp(), version: 4 });
   });
 
   function voteRef(ctx, matchId) {
@@ -168,16 +170,16 @@ async function main() {
   // R1. the open write
   // ════════════════════════════════════════════════════════════════
   await okSucceeds("R1.1 POSITIVE: a valid OPEN lands (initiator YES, others null)",
-    voteRef(A, ID.open).set(openVote(ID.open, "OPEN", Object.assign({}, ALL_NULL_BUT_P1_YES), FUTURE)));
+    voteRef(A, ID.open).set(openVote(ID.open, "OPEN", Object.assign({}, ALL_NULL_BUT_P1_YES))));
 
   await okFails("R1.2 NEGATIVE: initiator mismatch is refused (uidB writes p1's ballot)",
-    voteRef(B, ID.open).set(openVote(ID.open, "OPEN", Object.assign({}, ALL_NULL_BUT_P1_YES), FUTURE)));
+    voteRef(B, ID.open).set(openVote(ID.open, "OPEN", Object.assign({}, ALL_NULL_BUT_P1_YES))));
 
   await okSucceeds("R1.3 POSITIVE: a solo-electorate PASSED opens (only p1 holds a slot)",
-    voteRef(A, ID.solo).set(openVote(ID.solo, "PASSED", { p1: "YES" }, FUTURE)));
+    voteRef(A, ID.solo).set(openVote(ID.solo, "PASSED", { p1: "YES" })));
 
   await okFails("R1.4 NEGATIVE: a multi-slot PASSED create is refused",
-    voteRef(A, ID.multi).set(openVote(ID.multi, "PASSED", Object.assign({}, ALL_NULL_BUT_P1_YES), FUTURE)));
+    voteRef(A, ID.multi).set(openVote(ID.multi, "PASSED", Object.assign({}, ALL_NULL_BUT_P1_YES))));
 
   // ════════════════════════════════════════════════════════════════
   // R2. the cast write

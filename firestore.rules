@@ -2655,9 +2655,9 @@ service cloud.firestore {
       // time at "current" (the voteKick pattern): the initiator's ballot
       // is YES from the open, bot-held seats hold no slot, the electorate
       // is frozen in the slot keys, terminal statuses are final. The
-      // 15-second window is stored as deadlineMillis at open (bounded
-      // here against request.time with clock-skew tolerance); expiry is
-      // re-checked against request.time on the sweep shape. Majority
+      // 15-second window derives from the server-stamped createdAt at
+      // open (the rematch pattern); expiry is re-checked against
+      // request.time on the sweep shape. Majority
       // math stays services-side — these validators check shape,
       // membership, immutability, deadlines, and transitions only.
       match /restartVote/{voteId} {
@@ -2680,9 +2680,7 @@ service cloud.firestore {
                      || (data.status == 'PASSED' && data.votes.size() == 1))
                  && data.version == 1
                  && data.roundOpened == parent.currentRound
-                 && data.deadlineMillis is int
-                 && data.deadlineMillis > request.time.toMillis() - 5000
-                 && data.deadlineMillis <= request.time.toMillis() + 30000
+                 && data.createdAt == request.time
                  && parent.seats.get(data.initiatorSeat, null) == request.auth.uid
                  && !(data.initiatorSeat in restartBots())
                  && data.votes.get(data.initiatorSeat, 'ABSENT') == 'YES'
@@ -2690,7 +2688,7 @@ service cloud.firestore {
                  && ((parent.seats.get('p2', null) != null && !('p2' in restartBots())) ? (data.initiatorSeat == 'p2' ? data.votes.get('p2', 'ABSENT') == 'YES' : data.votes.get('p2', 'ABSENT') == null) : !('p2' in data.votes))
                  && ((parent.seats.get('p3', null) != null && !('p3' in restartBots())) ? (data.initiatorSeat == 'p3' ? data.votes.get('p3', 'ABSENT') == 'YES' : data.votes.get('p3', 'ABSENT') == null) : !('p3' in data.votes))
                  && ((parent.seats.get('p4', null) != null && !('p4' in restartBots())) ? (data.initiatorSeat == 'p4' ? data.votes.get('p4', 'ABSENT') == 'YES' : data.votes.get('p4', 'ABSENT') == null) : !('p4' in data.votes))
-                 && data.keys().hasOnly(['matchId', 'initiatorSeat', 'votes', 'status', 'roundOpened', 'deadlineMillis', 'version']);
+                 && data.keys().hasOnly(['matchId', 'initiatorSeat', 'votes', 'status', 'roundOpened', 'createdAt', 'version']);
         }
         // ── create (RestartVoteService.openRestartVote()) ───────────
         function isValidNewRestartVote() {
@@ -2711,7 +2709,7 @@ service cloud.firestore {
           let newVal = actingSeat == null ? null : newData.votes.get(actingSeat, null);
           return request.auth != null
                  && oldData.status == 'OPEN'
-                 && request.time.toMillis() < oldData.deadlineMillis
+                 && request.time < oldData.createdAt + duration.value(15, 's')
                  && actingSeat != null
                  && actingSeat in oldData.votes
                  && !(actingSeat in restartBots())
@@ -2738,7 +2736,7 @@ service cloud.firestore {
           return request.auth != null
                  && request.auth.uid in parent.players
                  && oldData.status == 'OPEN'
-                 && (request.time.toMillis() >= oldData.deadlineMillis
+                 && (request.time >= oldData.createdAt + duration.value(15, 's')
                      || parent.status == 'complete')
                  && (newData.status == 'PASSED' || newData.status == 'FAILED_TIMEOUT')
                  && newData.diff(oldData).affectedKeys().hasOnly(['votes', 'status', 'version'])

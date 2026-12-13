@@ -43,7 +43,7 @@ class RestartVoteEmulatorTest {
     EmulatorSuite.releaseFirestoreClients(context, "-restart_")
   }
 
-  private var nowMillis: Long = 1_700_000_000_000L
+  // Clock: the real wall clock (rules derive expiry from the server createdAt).
 
   private suspend fun seating(): Map<String, EmulatorSuite.ClientFirebase> {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -56,7 +56,7 @@ class RestartVoteEmulatorTest {
       object : AuthPort {
         override fun currentUid() = seating.getValue(seat).uid
       },
-      nowMillis = { nowMillis },
+      nowMillis = { System.currentTimeMillis() },
     )
 
   private suspend fun loadMatch(
@@ -90,7 +90,6 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun unanimousYesRestartsTheRoundAndRedeals() = runBlocking {
-    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7001L)
     val matchId = match.start(MatchMode.ROOM)
@@ -98,12 +97,14 @@ class RestartVoteEmulatorTest {
     assertEquals(1, dealt.currentRound)
     assertEquals("precondition: round 1 dealt", 1, dealt.gameState.dealtRound)
 
+    val beforeOpen = System.currentTimeMillis()
     val open = restartServiceFor(seating, "p1").openRestartVote(matchId)
     assertTrue(open.created)
     assertEquals(RestartVoteDoc.STATUS_OPEN, open.vote?.status)
     assertEquals("p1", open.vote?.initiatorSeat)
     assertEquals("YES", open.vote?.votes?.get("p1"))
-    assertEquals(nowMillis + 15_000L, open.vote?.deadlineMillis)
+    val stamp = open.vote?.createdAtMillis
+    assertTrue("server stamp recorded at open", stamp != null && stamp in beforeOpen..System.currentTimeMillis())
 
     restartServiceFor(seating, "p2").castRestartVote(matchId, RestartVoteDoc.VOTE_YES)
     restartServiceFor(seating, "p3").castRestartVote(matchId, RestartVoteDoc.VOTE_YES)
@@ -133,7 +134,6 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun singleNoFailsAndExpiryConsumesTheRequest() = runBlocking {
-    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7002L)
     val matchId = match.start(MatchMode.ROOM)
@@ -160,7 +160,7 @@ class RestartVoteEmulatorTest {
 
     // A fresh vote by another player expires FAILED_TIMEOUT after 15 s.
     restartServiceFor(seating, "p4").openRestartVote(matchId)
-    nowMillis += 16_000L
+    Thread.sleep(16_000L) // real server-clock expiry: the deadline derives from createdAt
     val swept = restartServiceFor(seating, "p1").castRestartVote(matchId, RestartVoteDoc.VOTE_YES)
     assertEquals(RestartVoteDoc.STATUS_FAILED_TIMEOUT, swept.resolution)
     assertEquals(Reasons.VOTE_EXPIRED, swept.reason)
@@ -169,7 +169,6 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun resolveBeforeDeadlineWritesNothing() = runBlocking {
-    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7003L)
     val matchId = match.start(MatchMode.ROOM)

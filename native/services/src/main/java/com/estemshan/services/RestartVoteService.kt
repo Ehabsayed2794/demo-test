@@ -123,7 +123,7 @@ class RestartVoteService(
         return@runTx TxOutcome.Err(ServiceException(MATCH_ALREADY_COMPLETE,
           "openRestartVote: match '$matchId' has already completed."))
       }
-      if (existing != null && existing.status == RestartVoteDoc.STATUS_OPEN && now >= existing.deadlineMillis) {
+      if (existing != null && existing.status == RestartVoteDoc.STATUS_OPEN && isExpired(existing, now)) {
         // No re-read after the write (Firestore transactions forbid it):
         // the settled result carries the committed document.
         existing = settleExpired(tx, matchRef, matchId, match, existing).vote
@@ -169,7 +169,8 @@ class RestartVoteService(
         votes = engineVote.votes.mapValues { (_, v) -> v?.let { RestartVoteDoc.choiceName(it) } },
         status = restartStatusName(resolution),
         roundOpened = match.currentRound,
-        deadlineMillis = now + RestartRound.voteWindowSec * 1_000L,
+        createdAtMillis = now,
+        createdAt = FieldValue.serverTimestamp(),
         version = 1,
       )
       tx.set(voteRef(matchId), doc.toFields())
@@ -225,7 +226,7 @@ class RestartVoteService(
         ?: return@runTx TxOutcome.Err(ServiceException(VOTE_NOT_FOUND,
           "castRestartVote: no vote exists for match '$matchId'."))
       val now = nowMillis()
-      if (vote.status == RestartVoteDoc.STATUS_OPEN && (match.isComplete || now >= vote.deadlineMillis)) {
+      if (vote.status == RestartVoteDoc.STATUS_OPEN && (match.isComplete || isExpired(vote, now))) {
         val settled = settleExpired(tx, matchRef, matchId, match, vote)
         return@runTx TxOutcome.Ok(
           settled.copy(reason = if (settled.restarted) null else VOTE_EXPIRED),
@@ -293,7 +294,7 @@ class RestartVoteService(
         return@runTx TxOutcome.Ok(castResult(matchId, vote, match, reason = VOTE_CLOSED))
       }
       val now = nowMillis()
-      if (now < vote.deadlineMillis && !match.isComplete) {
+      if (!isExpired(vote, now) && !match.isComplete) {
         return@runTx TxOutcome.Ok(castResult(matchId, vote, match, reason = NOT_YET_EXPIRED))
       }
       TxOutcome.Ok(settleExpired(tx, matchRef, matchId, match, vote))
@@ -386,6 +387,13 @@ class RestartVoteService(
     "gameState" to GameState(initialized = true, dealtRound = match.currentRound - 1).toFields(),
     "restartCount" to (match.restartCount + 1),
   )
+
+  /** The stored ballot's deadline (server createdAt + the 15 s window), or null while the server timestamp is still pending locally — never guessed. */
+  private fun deadlineMillisOf(vote: RestartVoteDoc): Long? =
+    vote.createdAtMillis?.plus(RestartRound.voteWindowSec * 1_000L)
+
+  private fun isExpired(vote: RestartVoteDoc, now: Long): Boolean =
+    deadlineMillisOf(vote)?.let { now >= it } == true
 
   private fun readMatch(
     tx: Transaction,

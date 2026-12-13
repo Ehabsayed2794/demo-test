@@ -371,8 +371,11 @@ class VoteKickService(
     if (!snap.exists()) return false
     val doc = com.estemshan.services.model.RestartVoteDoc.fromFields(snap.data ?: emptyMap())
       ?: return false
-    return doc.status == com.estemshan.services.model.RestartVoteDoc.STATUS_OPEN &&
-      System.currentTimeMillis() < doc.deadlineMillis
+    if (doc.status != com.estemshan.services.model.RestartVoteDoc.STATUS_OPEN) return false
+    val deadline = doc.createdAtMillis?.plus(
+      com.estemshan.engine.RestartRound.voteWindowSec * 1_000L,
+    ) ?: return false
+    return System.currentTimeMillis() < deadline
   }
 
   private fun toEngine(vote: VoteKickDoc): VoteKickVote = VoteKickVote(
