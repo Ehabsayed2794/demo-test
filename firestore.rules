@@ -1802,6 +1802,7 @@ service cloud.firestore {
                && leavingSeat in newData.botSeats;
       }
 
+    match /matches/{matchId} {
       // Restart Round vote (owner ruling 2026-12-12): the request record
       // and the PASSED round reset. Shape/membership/monotonicity only —
       // unanimity math stays services-side (CEL cannot count voters), and
@@ -1809,6 +1810,10 @@ service cloud.firestore {
       // reset writes dealtRound BACKWARD (same-round re-deal), which the
       // hand-deal validator forbids — hence the restartCount marker routes
       // here FIRST in the dispatch (see isValidMatchUpdateDispatch).
+      // Nested inside this match block, NOT at the top level: a function
+      // containing getAfter() throws a spurious evaluation error when
+      // declared outside the block that calls it (the P0-1 finding
+      // recorded on isValidHandDealCommit below).
       function isValidRestartRequestWrite() {
         let oldData = resource.data;
         let newData = request.resource.data;
@@ -1875,7 +1880,6 @@ service cloud.firestore {
                && restartVote.roundOpened == oldData.currentRound;
       }
 
-    match /matches/{matchId} {
       // Player Hand Synchronization sprint (Architecture Gate-approved
       // Option A): structural validation for `MatchService.dealRound()`'s
       // paired write on the PARENT match document (the SIBLING write to

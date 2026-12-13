@@ -90,7 +90,7 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun unanimousYesRestartsTheRoundAndRedeals() = runBlocking {
-    nowMillis = 1_700_000_000_000L
+    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7001L)
     val matchId = match.start(MatchMode.ROOM)
@@ -133,7 +133,7 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun singleNoFailsAndExpiryConsumesTheRequest() = runBlocking {
-    nowMillis = 1_700_000_100_000L
+    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7002L)
     val matchId = match.start(MatchMode.ROOM)
@@ -167,7 +167,7 @@ class RestartVoteEmulatorTest {
 
   @Test
   fun resolveBeforeDeadlineWritesNothing() = runBlocking {
-    nowMillis = 1_700_000_200_000L
+    nowMillis = System.currentTimeMillis()
     val seating = seating()
     val match = ScriptedMatch(seating, 7003L)
     val matchId = match.start(MatchMode.ROOM)
