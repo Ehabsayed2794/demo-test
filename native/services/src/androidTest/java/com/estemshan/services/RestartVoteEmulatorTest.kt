@@ -148,8 +148,10 @@ class RestartVoteEmulatorTest {
     val failed = restartServiceFor(seating, "p3").castRestartVote(matchId, RestartVoteDoc.VOTE_NO)
     assertEquals(RestartVoteDoc.STATUS_FAILED_NO, failed.resolution)
     assertEquals(RestartVoteDoc.STATUS_FAILED_NO, loadVote(seating, matchId)?.status)
-    // The round was NOT reset: history survives a failed vote.
-    assertTrue(loadMatch(seating, matchId).biddingLog.isNotEmpty())
+    // The round was NOT reset: the deal stands and no restart executed.
+    val afterFail = loadMatch(seating, matchId)
+    assertEquals(1, afterFail.gameState.dealtRound)
+    assertEquals(0, afterFail.restartCount)
 
     // p2's request is spent for this round despite the failure.
     expectReason(Reasons.RESTART_ALREADY_REQUESTED_THIS_ROUND) {

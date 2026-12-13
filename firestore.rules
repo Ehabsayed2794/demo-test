@@ -2901,6 +2901,7 @@ service cloud.firestore {
           let parent = parentMatch();
           let oldData = resource.data;
           let newData = request.resource.data;
+          let restartVote = getAfter(/databases/$(database)/documents/matches/$(matchId)/restartVote/current);
           return request.auth != null
                  && request.auth.uid in parent.players
                  && ('status' in parent ? parent.status != 'complete' : true)
@@ -2914,7 +2915,16 @@ service cloud.firestore {
                  // the same "write-once per round" guarantee the
                  // original design called for), only a LATER round may
                  // ever overwrite it.
-                 && newData.round > oldData.round;
+                 // Exception (2026-12-12, Restart Round): a PASSED restart
+                 // vote for THIS round re-deals it — the same-round rewrite
+                 // is allowed only against that PASSED record. The vote
+                 // settled in an earlier transaction, so getAfter()'s
+                 // committed state is the proof; absent PASSED record the
+                 // forward-only rule above is unchanged.
+                 && (newData.round > oldData.round
+                     || (newData.round == oldData.round
+                         && restartVote.data.get('status', null) == 'PASSED'
+                         && restartVote.data.get('roundOpened', -1) == newData.round));
         }
 
         allow create: if isValidNewHand();
