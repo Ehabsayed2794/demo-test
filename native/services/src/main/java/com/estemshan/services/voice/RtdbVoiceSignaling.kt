@@ -120,25 +120,24 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) :
 
     // One listener per seat, all feeding one immutable snapshot — the same
     // pattern as RtdbRoomNames.observe. Self is included when passed;
-    // filtering it out is the caller's job.
-    val current = LinkedHashMap<String, Boolean>()
+    // filtering it out is the caller's job. The snapshot itself is the pure
+    // MicStateSnapshot reducer (JVM-tested), built via parseMicPeers.
+    val snapshot = MicStateSnapshot()
     val cleanups = mutableListOf<() -> Unit>()
     peerUids.distinct().forEach { uid ->
       val path = runCatching { VoiceSignalingPaths.micOnPath(roomId, uid) }.getOrNull()
         ?: return@forEach
       val ref = database.getReference(path)
       val listener = object : ValueEventListener {
-        override fun onDataChange(snapshot: DataSnapshot) {
-          val micOn = runCatching { snapshot.getValue(Boolean::class.java) }.getOrNull()
-          if (micOn == null) current.remove(uid) else current[uid] = micOn
-          onChange(current.toMap())
+        override fun onDataChange(data: DataSnapshot) {
+          val micOn = runCatching { data.getValue(Boolean::class.java) }.getOrNull()
+          onChange(snapshot.put(uid, micOn))
         }
 
         override fun onCancelled(error: DatabaseError) {
           // A denied read is "no mic state", never a crash or a stale value.
           Log.w(TAG, "mic state read cancelled at $roomId/$uid: ${error.message}")
-          current.remove(uid)
-          onChange(current.toMap())
+          onChange(snapshot.remove(uid))
         }
       }
       ref.addValueEventListener(listener)

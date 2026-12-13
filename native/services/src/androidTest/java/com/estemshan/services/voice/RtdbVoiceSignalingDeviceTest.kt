@@ -9,7 +9,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -216,6 +219,80 @@ class RtdbVoiceSignalingDeviceTest {
       offerer.close()
       answerer.close()
       engine.close()
+    }
+  }
+
+  /**
+   * The waiting room's mic icons ride on one leaf: `…/peers/$uid/micOn`.
+   * This proves the leaf round-trips through the real RTDB rules between
+   * two signed-in users, observers see true then false, and a mic publish
+   * never erases the sibling displayName sharing the peer node.
+   */
+  @Test(timeout = 90_000)
+  fun micStateLeafRoundTripsWithoutErasingSiblings() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    EmulatorSuite.reset()
+
+    val roomId = "voice-mic-${System.currentTimeMillis()}"
+    val callerClient = runBlocking {
+      withTimeout(10_000) { EmulatorSuite.client(context, "mic-caller") }
+    }
+    val calleeClient = runBlocking {
+      withTimeout(10_000) { EmulatorSuite.client(context, "mic-callee") }
+    }
+    val callerSignaling = RtdbVoiceSignaling(callerClient.database)
+    val calleeSignaling = RtdbVoiceSignaling(calleeClient.database)
+
+    val seen = AtomicReference<Map<String, Boolean>>(emptyMap())
+    val trueLatch = CountDownLatch(1)
+    val falseLatch = CountDownLatch(1)
+    val observe = calleeSignaling.observeMicStates(roomId, listOf(callerClient.uid)) { states ->
+      seen.set(states)
+      if (states[callerClient.uid] == true) trueLatch.countDown()
+      if (states[callerClient.uid] == false) falseLatch.countDown()
+    }
+    try {
+      // A sibling leaf sharing the peer node, written the way the name
+      // board writes it, before any mic traffic.
+      runBlocking {
+        callerClient.database
+          .getReference(VoiceSignalingPaths.peer(roomId, callerClient.uid) + "/displayName")
+          .setValue("Caller")
+          .await()
+      }
+
+      runBlocking { callerSignaling.publishMicState(roomId, callerClient.uid, true) }
+      assertTrue(
+        "callee never saw micOn=true, last seen=${seen.get()}",
+        trueLatch.await(20, TimeUnit.SECONDS),
+      )
+
+      val micOn = runBlocking {
+        callerClient.database
+          .getReference(VoiceSignalingPaths.micOnPath(roomId, callerClient.uid))
+          .get()
+          .await()
+          .getValue(Boolean::class.java)
+      }
+      assertEquals(true, micOn)
+      val nameAfterTrue = runBlocking {
+        callerClient.database
+          .getReference(VoiceSignalingPaths.peer(roomId, callerClient.uid) + "/displayName")
+          .get()
+          .await()
+          .getValue(String::class.java)
+      }
+      assertEquals("mic publish erased the sibling displayName", "Caller", nameAfterTrue)
+
+      runBlocking { callerSignaling.publishMicState(roomId, callerClient.uid, false) }
+      assertTrue(
+        "callee never saw micOn=false, last seen=${seen.get()}",
+        falseLatch.await(20, TimeUnit.SECONDS),
+      )
+    } finally {
+      observe.close()
+      runCatching { runBlocking { callerSignaling.remove(roomId, callerClient.uid) } }
+      runCatching { runBlocking { calleeSignaling.remove(roomId, calleeClient.uid) } }
     }
   }
 

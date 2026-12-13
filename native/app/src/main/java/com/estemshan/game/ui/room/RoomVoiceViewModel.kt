@@ -176,10 +176,25 @@ class RoomVoiceViewModel internal constructor(
   }
 }
 
+/**
+ * The one place session mic callbacks become the handle's flow: every
+ * emission is a fresh copy, and the exposed flow instance never changes —
+ * which is exactly the wiring the view model collects. JVM-tested directly.
+ */
+internal class PeerMicFlowBridge {
+  private val _flow = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+  val flow: StateFlow<Map<String, Boolean>> = _flow
+
+  fun onMicStates(states: Map<String, Boolean>) {
+    _flow.value = states.toMap()
+  }
+}
+
 /** Delegates the handle surface onto the production session, unchanged. */
 private class ProductionVoiceSessionHandle(
   private val session: VoiceRoomSession,
-  peerMicStatesFlow: MutableStateFlow<Map<String, Boolean>>,
+  peerMicStatesFlow: StateFlow<Map<String, Boolean>>,
 ) : VoiceSessionHandle {
   override val peerMicStates: StateFlow<Map<String, Boolean>> = peerMicStatesFlow
 
@@ -202,7 +217,7 @@ private fun productionVoiceStarter(
   context: Context,
   database: FirebaseDatabase,
 ): VoiceSessionStarter = VoiceSessionStarter { roomId, selfUid, peerUids, onError ->
-  val peerMicStates = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+  val bridge = PeerMicFlowBridge()
   ProductionVoiceSessionHandle(
     VoiceRoomSession(
       engine = WebRtcVoiceEngine(context.applicationContext),
@@ -211,8 +226,8 @@ private fun productionVoiceStarter(
       selfUid = selfUid,
       peerUids = peerUids,
       onError = onError,
-      onMicStates = { states -> peerMicStates.value = states.toMap() },
+      onMicStates = bridge::onMicStates,
     ),
-    peerMicStates,
+    bridge.flow,
   )
 }

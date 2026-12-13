@@ -20,7 +20,7 @@ import org.webrtc.SessionDescription
  * code instead of reimplementing it inside a test.
  */
 class VoiceSession(
-  private val engine: WebRtcVoiceEngine,
+  private val engine: VoiceEnginePort,
   private val listener: Listener,
 ) : AutoCloseable {
 

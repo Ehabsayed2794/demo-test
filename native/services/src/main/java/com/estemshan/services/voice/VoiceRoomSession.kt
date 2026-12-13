@@ -11,7 +11,6 @@ import org.webrtc.AudioTrack
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.SessionDescription
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The room's voice mesh (ADR 0004): at most four speakers, one [VoiceSession]
@@ -25,24 +24,22 @@ import java.util.concurrent.ConcurrentHashMap
  * type leaks into this class beyond the signaling seam.
  */
 class VoiceRoomSession(
-  private val engine: WebRtcVoiceEngine,
+  private val engine: VoiceEnginePort,
   private val signaling: DirectVoiceSignalingPort,
   private val roomId: String,
   private val selfUid: String,
   peerUids: List<String>,
   private val onError: (String) -> Unit = {},
   private val onMicStates: (Map<String, Boolean>) -> Unit = {},
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : AutoCloseable {
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val legs = mutableMapOf<String, Leg>()
   private val sessions = mutableMapOf<String, VoiceSession>()
   private val observers = mutableListOf<AutoCloseable>()
-  private val remoteTracks = ConcurrentHashMap<String, AudioTrack>()
+  private val remoteMute = RemoteTrackMuteController()
 
   @Volatile private var pushToTalkHeld = false
-
-  @Volatile private var muteAllActive = false
 
   val peerCount: Int get() = sessions.size
 
@@ -60,11 +57,7 @@ class VoiceRoomSession(
       observers += signaling.observeFrom(roomId, peerUid, selfUid) { leg.onRemoteSignal(it) }
       if (leg.isOfferer) session.createOffer()
     }
-    if (peers.isNotEmpty()) {
-      observers += signaling.observeMicStates(roomId, peers) { states ->
-        onMicStates(states.toMap())
-      }
-    }
+    observers += observePeerMicStates(signaling, roomId, peers, onMicStates)
     // A crashed app must not leave its SDP/ICE node behind; the server
     // removes this user's whole peer node when the socket drops.
     scope.launch {
@@ -94,10 +87,7 @@ class VoiceRoomSession(
    * device. Peers are never signalled and the local track is never touched.
    */
   fun setMuteAllActive(active: Boolean) {
-    muteAllActive = active
-    remoteTracks.values.forEach { track ->
-      runCatching { track.setEnabled(!active) }
-    }
+    remoteMute.setMuteAllActive(active)
   }
 
   fun isMuted(): Boolean = engine.isMuted()
@@ -105,6 +95,7 @@ class VoiceRoomSession(
   override fun close() {
     observers.forEach { runCatching { it.close() } }
     sessions.values.forEach { runCatching { it.close() } }
+    remoteMute.clear()
     // Best-effort: clear the mic leaf first; the node removal that follows
     // is the backstop (and removeOnDisconnect covers a crash).
     runCatching {
@@ -142,8 +133,9 @@ class VoiceRoomSession(
     override fun onIceGatheringComplete() = Unit
 
     override fun onRemoteTrack(track: AudioTrack) {
-      remoteTracks[peerUid] = track
-      runCatching { track.setEnabled(!muteAllActive) }
+      remoteMute.put(peerUid, RemoteTrackMuteController.TrackControl { enabled ->
+        track.setEnabled(enabled)
+      })
     }
 
     override fun onRemoteDescriptionSet() = Unit

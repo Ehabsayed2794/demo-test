@@ -19,7 +19,21 @@ import org.webrtc.audio.JavaAudioDeviceModule
  * SDP negotiation and remote-track playback belong to the two-device spike;
  * this class does not pretend they are verified.
  */
-class WebRtcVoiceEngine(context: Context) : AutoCloseable {
+/**
+ * The slice of the engine the session/leg layer drives. Production is
+ * [WebRtcVoiceEngine]; JVM tests substitute a recording fake, which is what
+ * makes the session's push-to-talk/mute-all behavior provable off-device.
+ */
+interface VoiceEnginePort : AutoCloseable {
+  fun createPeerConnection(observer: PeerConnection.Observer): PeerConnection
+
+  /** Push-to-talk on the LOCAL track: held = transmit, released = silent. */
+  fun setPushToTalk(held: Boolean)
+
+  fun isMuted(): Boolean
+}
+
+class WebRtcVoiceEngine(context: Context) : VoiceEnginePort {
   private val factory: PeerConnectionFactory
   private val audioSource: AudioSource
   val localAudioTrack: AudioTrack
@@ -40,17 +54,17 @@ class WebRtcVoiceEngine(context: Context) : AutoCloseable {
   }
 
   /** Push-to-talk: held = transmit, released = silent. */
-  fun setPushToTalk(held: Boolean) {
+  override fun setPushToTalk(held: Boolean) {
     localAudioTrack.setEnabled(VoiceRoomPolicy.micEnabled(held))
   }
 
-  fun isMuted(): Boolean = !localAudioTrack.enabled()
+  override fun isMuted(): Boolean = !localAudioTrack.enabled()
 
   /**
    * One mesh leg. The returned connection already has the local track added;
    * the caller drives offer/answer and remote-track handling.
    */
-  fun createPeerConnection(observer: PeerConnection.Observer): PeerConnection {
+  override fun createPeerConnection(observer: PeerConnection.Observer): PeerConnection {
     val config = PeerConnection.RTCConfiguration(defaultIceServers())
     config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
     val connection = requireNotNull(factory.createPeerConnection(config, observer)) {
