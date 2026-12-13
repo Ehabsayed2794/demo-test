@@ -67,6 +67,14 @@ interface DisconnectVoteDb {
     /** One ballot's committed fields, normalized, or null when absent. */
     suspend fun readBallot(matchId: String, uid: String): Map<String, Any?>?
 
+    /**
+     * True while a Restart Round vote is OPEN inside its stored window
+     * (owner ruling 2026-12-12: one vote at a time across mechanisms — a
+     * queued disconnect ballot must not open over it). Default false keeps
+     * test fakes compiling; the Admin implementation reads the document.
+     */
+    suspend fun readRestartVoteOpen(matchId: String, nowMillis: Long): Boolean = false
+
     fun updateMatch(matchId: String, updates: Map<String, Any?>)
 
     /**
@@ -168,7 +176,8 @@ suspend fun resolveDisconnectOnce(
       }
     }
 
-    when (val step = DisconnectVoteFlow.step(fresh, now, hearts, choices)) {
+    val restartVoteOpen = tx.readRestartVoteOpen(matchId, now)
+    when (val step = DisconnectVoteFlow.step(fresh, now, hearts, choices, restartVoteOpen = restartVoteOpen)) {
       is DisconnectVoteFlow.Step.NoWrite ->
         disconnectNoWrite(step.reason, step.message, step.retryAfterMillis)
 
@@ -472,6 +481,17 @@ class AdminDisconnectVoteDb : DisconnectVoteDb {
       if (!snap.exists) return null
       @Suppress("UNCHECKED_CAST")
       return dynamicToKotlin(snap.data()) as? Map<String, Any?>
+    }
+
+    override suspend fun readRestartVoteOpen(matchId: String, nowMillis: Long): Boolean {
+      val ref = matchRef(matchId).collection("restartVote").doc("current")
+      val snap = tx.get(ref).await()
+      if (!snap.exists) return false
+      @Suppress("UNCHECKED_CAST")
+      val fields = dynamicToKotlin(snap.data()) as? Map<String, Any?> ?: return false
+      if (fields["status"] != "OPEN") return false
+      val deadline = (fields["deadlineMillis"] as? Number)?.toLong() ?: return false
+      return nowMillis < deadline
     }
 
     override fun updateMatch(matchId: String, updates: Map<String, Any?>) {

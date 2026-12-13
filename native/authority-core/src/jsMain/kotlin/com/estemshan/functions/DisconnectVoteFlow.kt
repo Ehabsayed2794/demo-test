@@ -259,6 +259,7 @@ object DisconnectVoteFlow {
     nowMillis: Long,
     lastSeenByUid: Map<String, Long?>,
     ballotChoices: Map<String, DisconnectVoteChoice>,
+    restartVoteOpen: Boolean = false,
   ): Step {
     if (!modeEligible(fields)) {
       return Step.NoWrite(
@@ -345,10 +346,13 @@ object DisconnectVoteFlow {
     }
 
     // 4. Open the first queued ballot if the table is free (single ballot).
+    // A live Restart Round vote also holds the table: one vote at a time
+    // across mechanisms (owner ruling 2026-12-12, symmetric in
+    // RestartVoteService) — the queued ballot opens on a later pass.
     val liveNow = entries.values.any {
       it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
     }
-    if (!liveNow) {
+    if (!liveNow && !restartVoteOpen) {
       val queued = entries.entries.sortedBy { it.key }
         .firstOrNull { it.value.phase == DisconnectVotePhase.HOLD }
       if (queued != null) {

@@ -217,6 +217,14 @@
   <string name="bidding_estimate">الكول %1$d</string>
   <string name="bidding_suit">نوع الورق</string>
 
+  <!-- Restart Round vote (owner ruling 2026-12-12; wording for "restart"
+       supplied by the owner 2026-12-13: نعيد الراوند) -->
+  <string name="restart_round_open">نعيد الراوند</string>
+  <string name="restart_vote_title">نعيد الراوند؟</string>
+  <string name="restart_vote_body">لازم الكل يوافق. الراوند هتبدأ من الأول من الداش كول.</string>
+  <string name="restart_vote_yes">أيوه، نعيد الراوند</string>
+  <string name="restart_vote_no">لا، نكمل لعب</string>
+
   <string name="table_header">الجولة %1$d · اللمّة %2$d/13 · القطوع %3$s</string>
   <string name="table_round_complete">الجولة خلصت ✅</string>
   <string name="table_takes_trick">⁨%1$s⁩ كسب اللمّة</string>
