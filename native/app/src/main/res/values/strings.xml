@@ -309,8 +309,8 @@
   <string name="bidding_estimate">Estimate %1$d</string>
   <string name="bidding_suit">Suit</string>
 
-  <!-- Restart Round vote (owner ruling 2026-12-12; EN source of truth —
-       Arabic pending owner-approved wording, falls back to EN until then) -->
+  <!-- Restart Round vote (owner ruling 2026-12-12; Arabic wording
+       supplied by the owner 2026-12-13) -->
   <string name="restart_round_open">Restart Round</string>
   <string name="restart_vote_title">Restart this round?</string>
   <string name="restart_vote_body">Everyone must agree. The round starts over from the Dash Call.</string>
