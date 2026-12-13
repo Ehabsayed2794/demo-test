@@ -3,14 +3,17 @@ package com.estemshan.game.ui.room
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.estemshan.game.data.FirebaseModule
 import com.estemshan.services.voice.RtdbVoiceSignaling
 import com.estemshan.services.voice.VoiceRoomPeers
 import com.estemshan.services.voice.VoiceRoomSession
 import com.estemshan.services.voice.WebRtcVoiceEngine
 import com.google.firebase.database.FirebaseDatabase
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The slice of a live voice session the view model drives. The production
@@ -21,6 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 internal interface VoiceSessionHandle : AutoCloseable {
   fun setPushToTalk(held: Boolean)
   fun isMuted(): Boolean
+
+  /** Local output mute on this device only; never touches peers or self. */
+  fun setMuteAllActive(active: Boolean)
+
+  /** Latest mic-open snapshot per peer uid (may include self; VM filters). */
+  val peerMicStates: StateFlow<Map<String, Boolean>>
 }
 
 /**
@@ -61,6 +70,7 @@ class RoomVoiceViewModel internal constructor(
   val state: StateFlow<RoomVoiceUiState> = _state
 
   private var session: VoiceSessionHandle? = null
+  private var peerMicJob: Job? = null
   private var currentKey: Pair<String, List<String>>? = null
   private var micPermanentlyDenied = false
 
@@ -104,7 +114,19 @@ class RoomVoiceViewModel internal constructor(
           _state.value = RoomVoiceUiState.Failed(message)
         },
       )
-      _state.value = RoomVoiceUiState.Ready
+      _state.value = RoomVoiceUiState.Ready()
+      val handle = session
+      peerMicJob?.cancel()
+      peerMicJob = viewModelScope.launch {
+        handle?.peerMicStates?.collect { states ->
+          val current = _state.value
+          if (current is RoomVoiceUiState.Ready) {
+            _state.value = current.copy(
+              peerMicOn = states.filterKeys { it != selfUid }.toMap(),
+            )
+          }
+        }
+      }
     } catch (error: Exception) {
       close()
       _state.value = RoomVoiceUiState.Failed(error.message ?: "voice unavailable")
@@ -113,9 +135,27 @@ class RoomVoiceViewModel internal constructor(
 
   fun setPushToTalk(held: Boolean) {
     session?.setPushToTalk(held)
+    val current = _state.value
+    if (current is RoomVoiceUiState.Ready) {
+      _state.value = current.copy(ownMicOn = held)
+    }
+  }
+
+  /**
+   * Local output mute on this device only. Not persisted: every start()
+   * and close() returns to the unmuted Ready defaults.
+   */
+  fun setMuteAllActive(active: Boolean) {
+    session?.setMuteAllActive(active)
+    val current = _state.value
+    if (current is RoomVoiceUiState.Ready) {
+      _state.value = current.copy(muteAllActive = active)
+    }
   }
 
   fun close() {
+    peerMicJob?.cancel()
+    peerMicJob = null
     session?.close()
     session = null
     currentKey = null
@@ -139,10 +179,15 @@ class RoomVoiceViewModel internal constructor(
 /** Delegates the handle surface onto the production session, unchanged. */
 private class ProductionVoiceSessionHandle(
   private val session: VoiceRoomSession,
+  peerMicStatesFlow: MutableStateFlow<Map<String, Boolean>>,
 ) : VoiceSessionHandle {
+  override val peerMicStates: StateFlow<Map<String, Boolean>> = peerMicStatesFlow
+
   override fun setPushToTalk(held: Boolean) = session.setPushToTalk(held)
 
   override fun isMuted(): Boolean = session.isMuted()
+
+  override fun setMuteAllActive(active: Boolean) = session.setMuteAllActive(active)
 
   override fun close() = session.close()
 }
@@ -157,6 +202,7 @@ private fun productionVoiceStarter(
   context: Context,
   database: FirebaseDatabase,
 ): VoiceSessionStarter = VoiceSessionStarter { roomId, selfUid, peerUids, onError ->
+  val peerMicStates = MutableStateFlow<Map<String, Boolean>>(emptyMap())
   ProductionVoiceSessionHandle(
     VoiceRoomSession(
       engine = WebRtcVoiceEngine(context.applicationContext),
@@ -165,6 +211,8 @@ private fun productionVoiceStarter(
       selfUid = selfUid,
       peerUids = peerUids,
       onError = onError,
+      onMicStates = { states -> peerMicStates.value = states.toMap() },
     ),
+    peerMicStates,
   )
 }

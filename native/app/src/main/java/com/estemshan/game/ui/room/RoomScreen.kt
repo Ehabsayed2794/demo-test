@@ -318,7 +318,7 @@ private fun VoiceControl(
       when (state) {
         RoomVoiceUiState.Idle ->
           Text(stringResource(R.string.room_voice_starting), style = MaterialTheme.typography.bodyMedium)
-        RoomVoiceUiState.Ready -> {
+        is RoomVoiceUiState.Ready -> {
           Text(
             stringResource(R.string.room_voice_hint),
             style = MaterialTheme.typography.bodyMedium,

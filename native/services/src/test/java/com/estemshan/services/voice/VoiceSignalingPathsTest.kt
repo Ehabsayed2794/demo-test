@@ -51,6 +51,44 @@ class VoiceSignalingPathsTest {
   }
 
   @Test
+  fun buildsTheMicOnLeafPath() {
+    assertEquals("micOn", VoiceSignalingPaths.MIC_ON_CHILD)
+    assertEquals(
+      "voice/room-1/peers/uid-1/micOn",
+      VoiceSignalingPaths.micOnPath("room-1", "uid-1"),
+    )
+    assertThrows(IllegalArgumentException::class.java) {
+      VoiceSignalingPaths.micOnPath("room.1", "uid-1")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      VoiceSignalingPaths.micOnPath("room-1", "uid/1")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      VoiceSignalingPaths.micOnPath("", "uid-1")
+    }
+  }
+
+  @Test
+  fun parsesOnlyBooleanMicChildren() {
+    val peers = mapOf<String, Any?>(
+      "uid-on" to mapOf("micOn" to true),
+      "uid-off" to mapOf("micOn" to false),
+      "uid-absent" to mapOf("displayName" to "Friend"),
+      "uid-wrong-type" to mapOf("micOn" to "yes"),
+      "uid-number" to mapOf("micOn" to 1),
+      "uid-null" to mapOf("micOn" to null),
+      "uid-not-a-map" to true,
+      "bad/uid" to mapOf("micOn" to true),
+      "" to mapOf("micOn" to true),
+    )
+
+    assertEquals(
+      mapOf("uid-on" to true, "uid-off" to false),
+      VoiceSignalingPaths.parseMicPeers(peers),
+    )
+  }
+
+  @Test
   fun acceptsAnAuthUidAndARoomCode() {
     assertTrue(VoiceSignalingPaths.isValidKey("AbC123xyz"))
     assertTrue(VoiceSignalingPaths.isValidKey("room-2026_12"))

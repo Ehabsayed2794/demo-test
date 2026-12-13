@@ -103,6 +103,51 @@ class RtdbVoiceSignaling(private val database: FirebaseDatabase) :
     return AutoCloseable { ref.removeEventListener(listener) }
   }
 
+  override suspend fun publishMicState(roomId: String, uid: String, micOn: Boolean) {
+    // Leaf only, never the peer node: a mic write cannot erase the displayName
+    // or SDP fields that share this node.
+    database.getReference(VoiceSignalingPaths.micOnPath(roomId, uid))
+      .setValue(micOn)
+      .await()
+  }
+
+  override fun observeMicStates(
+    roomId: String,
+    peerUids: List<String>,
+    onChange: (Map<String, Boolean>) -> Unit,
+  ): AutoCloseable {
+    if (peerUids.isEmpty()) return AutoCloseable { }
+
+    // One listener per seat, all feeding one immutable snapshot — the same
+    // pattern as RtdbRoomNames.observe. Self is included when passed;
+    // filtering it out is the caller's job.
+    val current = LinkedHashMap<String, Boolean>()
+    val cleanups = mutableListOf<() -> Unit>()
+    peerUids.distinct().forEach { uid ->
+      val path = runCatching { VoiceSignalingPaths.micOnPath(roomId, uid) }.getOrNull()
+        ?: return@forEach
+      val ref = database.getReference(path)
+      val listener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          val micOn = runCatching { snapshot.getValue(Boolean::class.java) }.getOrNull()
+          if (micOn == null) current.remove(uid) else current[uid] = micOn
+          onChange(current.toMap())
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          // A denied read is "no mic state", never a crash or a stale value.
+          Log.w(TAG, "mic state read cancelled at $roomId/$uid: ${error.message}")
+          current.remove(uid)
+          onChange(current.toMap())
+        }
+      }
+      ref.addValueEventListener(listener)
+      cleanups += { ref.removeEventListener(listener) }
+    }
+    if (cleanups.isEmpty()) return AutoCloseable { }
+    return AutoCloseable { cleanups.forEach { cancel -> cancel() } }
+  }
+
   private fun signalMap(signal: VoiceSignal): Map<String, Any?> {
     val value = mutableMapOf<String, Any?>(
       "sdp" to signal.sdp,
