@@ -180,25 +180,33 @@ class DisconnectVoteEmulatorTest {
     seating: Map<String, EmulatorSuite.ClientFirebase>,
     uid: String,
   ) {
-    val client = clientForUid(seating, uid)
-    client.db.collection("players").document(uid).set(
-      mapOf(
-        "displayName" to "silent-seat",
-        "accountType" to "guest",
-        "avatarInitial" to "S",
-        "rank" to "Unranked",
-        "rp" to 0,
-        "wins" to 0,
-        "streak" to 0,
-        "level" to 1,
-        "coins" to 500,
-        "gems" to 10,
-        "createdAt" to Timestamp.now(),
-        "lastSeenAt" to Timestamp(Date(System.currentTimeMillis() - SILENT_FOR_MILLIS)),
-        "currentRoomId" to null,
-        "currentMatchId" to null,
-      ),
-    ).await()
+    val ref = clientForUid(seating, uid).db.collection("players").document(uid)
+    val stale = Timestamp(Date(System.currentTimeMillis() - SILENT_FOR_MILLIS))
+    if (ref.get().await().exists()) {
+      // Re-seeding an existing profile (the episode loop calls this per
+      // cycle): the rules allow an update to touch lastSeenAt alone, so a
+      // full .set() rewrite — with a fresh createdAt — is PERMISSION_DENIED.
+      ref.update(mapOf("lastSeenAt" to stale)).await()
+    } else {
+      ref.set(
+        mapOf(
+          "displayName" to "silent-seat",
+          "accountType" to "guest",
+          "avatarInitial" to "S",
+          "rank" to "Unranked",
+          "rp" to 0,
+          "wins" to 0,
+          "streak" to 0,
+          "level" to 1,
+          "coins" to 500,
+          "gems" to 10,
+          "createdAt" to Timestamp.now(),
+          "lastSeenAt" to stale,
+          "currentRoomId" to null,
+          "currentMatchId" to null,
+        ),
+      ).await()
+    }
   }
 
   /** The reconnected client's first beat: the owner's own heartbeat, fresh. */
