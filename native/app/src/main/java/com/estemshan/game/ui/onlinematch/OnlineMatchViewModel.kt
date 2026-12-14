@@ -49,6 +49,7 @@ import com.estemshan.services.GeneralPassWindowDefect
 import com.estemshan.services.Heartbeat
 import com.estemshan.services.DecisionTimeoutPort
 import com.estemshan.services.DisconnectVotePort
+import com.estemshan.services.ManualPausePort
 import com.estemshan.services.DecisionWindow
 import com.estemshan.services.PlayerPort
 import com.estemshan.services.SeatReclaimPort
@@ -134,6 +135,7 @@ class OnlineMatchViewModel(
   private val voteKickRead: VoteKickReadPort? = null,
   private val voteKicks: VoteKickService? = null,
   private val disconnectVotes: DisconnectVotePort? = null,
+  private val manualPauses: ManualPausePort? = null,
 ) : ViewModel() {
 
   private val _state = MutableStateFlow<MatchUiState>(MatchUiState.Connecting)
@@ -465,6 +467,54 @@ class OnlineMatchViewModel(
     val matchId = this.matchId ?: return
     viewModelScope.launch(worker) {
       runCatching { (disconnectVotes ?: OnlineServices.disconnectVotes).cast(matchId, choice) }
+    }
+  }
+
+  /** One disconnect resolver pass (detection, closes, pause repeats). */
+  fun resolveDisconnectVote() {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (disconnectVotes ?: OnlineServices.disconnectVotes).resolve(matchId) }
+    }
+  }
+
+  /** Reopen the disconnect ballot during a granted pause ("continue with bot"). */
+  fun revoteDisconnectDuringPause() {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (disconnectVotes ?: OnlineServices.disconnectVotes).revoteDuringPause(matchId) }
+    }
+  }
+
+  /** Return the caller's own seat from the disconnect flow (their reconnect). */
+  fun restoreDisconnectedSeat() {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (disconnectVotes ?: OnlineServices.disconnectVotes).restore(matchId) }
+    }
+  }
+
+  /** Open the Manual Pause vote — or reopen it during a granted pause. */
+  fun openManualPause() {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (manualPauses ?: OnlineServices.manualPauses).open(matchId) }
+    }
+  }
+
+  /** Cast WAIT/CONTINUE on the open Manual Pause ballot. */
+  fun castManualPause(choice: DisconnectVoteChoice) {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (manualPauses ?: OnlineServices.manualPauses).cast(matchId, choice) }
+    }
+  }
+
+  /** One Manual Pause resolver pass (closes, pause repeats). */
+  fun resolveManualPause() {
+    val matchId = this.matchId ?: return
+    viewModelScope.launch(worker) {
+      runCatching { (manualPauses ?: OnlineServices.manualPauses).resolve(matchId) }
     }
   }
 

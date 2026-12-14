@@ -23,24 +23,35 @@ import kotlin.math.floor
  * settles it; a winning WAIT pauses the match for a bounded 90 seconds
  * beginning AFTER the verdict; no agreement inside 30 s continues with the
  * configured bot. The seat is RECLAIMABLE — a borrowal, never a departure and
- * never a charge — while the table waits: through the whole 30 s ballot and
- * through any granted 90 s pause. Reconnect ends the flow; the seat goes back
- * to its player. In RANKED the question is never asked at all (A5.2:436) —
- * nothing here is ever written on a Ranked document, and the reads below
- * enforce the mode gate rather than assume it.
+ * never a charge — through the whole ballot, any granted pause, and after a
+ * CONTINUE / NO_AGREEMENT close (the bot keeps playing, the owner may still
+ * reclaim). Since the 2026-12-13 owner ruling a disconnect alone NEVER
+ * replaces permanently: when a granted pause expires the ballot REPEATS
+ * instead, and the only disconnect-driven permanent replacement is the
+ * eighth detected episode for the same seat (the seat repeatedly left and
+ * re-entered more than seven times). Permanence otherwise comes only from
+ * the 7th inactivity takeover. In RANKED the question is never asked at all
+ * (A5.2:436) — nothing here is ever written on a Ranked document, and the
+ * reads below enforce the mode gate rather than assume it.
  *
  * **The phases.**
- * - `HOLD` — detected and bot-held, no ballot yet (a ballot is single: at most
+ * - `HOLD` — detected and bot-held, no ballot open (a ballot is single: at most
  *   one flow is in `VOTE` or `WAIT` at a time; further dropped seats queue here
- *   — still held from the instant of detection, still reclaimable).
+ *   — still held from the instant of detection, still reclaimable). Since the
+ *   2026-12-13 owner ruling a closed ballot that settles CONTINUE /
+ *   NO_AGREEMENT returns HERE with its verdict recorded (the bot keeps
+ *   playing the seat, reclaimable) instead of replacing permanently, so a
+ *   HOLD entry may carry a verdict.
  * - `VOTE` — the 30 s ballot is open ([deadlineMillis] = its close). Play
  *   continues; the seat is reclaimable.
  * - `WAIT` — the ballot closed with a WAIT verdict; the bounded 90 s pause is
  *   running ([deadlineMillis] = its end). The seat stays reclaimable.
- * - `REPLACED` — the waiting ended without a reconnect: the seat is
- *   permanently the configured bot's for the rest of the match, the uid is
- *   recorded on [REPLACED_UIDS_FIELD] for the charge table, and nothing
- *   reclaims it any more.
+ * - `REPLACED` — the seat is permanently the configured bot's for the rest
+ *   of the match: since the 2026-12-13 owner ruling this state is entered
+ *   ONLY by the eighth-episode exclusion (a seat detected disconnected for
+ *   the eighth time in one match — legacy entries written before the
+ *   ruling keep their verdict and stay terminal). The uid is recorded on
+ *   [REPLACED_UIDS_FIELD] for the charge table; nothing reclaims it any more.
  * - `CANCELLED` — S7 (A8.2 / Q36): the ballot was killed by the 7th inactivity
  *   takeover removing the seat, not by any verdict. Terminal like `REPLACED`
  *   but even quieter: not held, not reclaimable, no deadline, no verdict, and
@@ -70,14 +81,23 @@ data class DisconnectVoteState(
   /**
    * The phase's single bound, server-clock millis: the ballot's close while
    * [DisconnectVotePhase.VOTE], the pause's end while [DisconnectVotePhase.WAIT],
-   * and the instant the waiting ended (the replacement moment) once
-   * [DisconnectVotePhase.REPLACED]. Absent in [DisconnectVotePhase.HOLD].
+   * and the replacement (eighth-episode exclusion, or a legacy entry's
+   * recorded close) instant once [DisconnectVotePhase.REPLACED]. Absent in
+   * [DisconnectVotePhase.HOLD].
    */
   val deadlineMillis: Long? = null,
   /** Ballots recorded so far while the ballot is open; the public "n of 3". */
   val answeredCount: Int = 0,
   /** The closed ballot's verdict; present from the close on (`WAIT`, `CONTINUE`, `NO_AGREEMENT`). */
   val verdict: DisconnectVoteStatus? = null,
+  /**
+   * While a granted `WAIT` pause runs, the close of a reopened ballot
+   * ("continue with bot" pressed during the pause, 2026-12-13): the pause
+   * itself stays in force until this ballot settles — a CONTINUE win ends
+   * it, a WAIT win grants a fresh pause from this instant. Present only in
+   * `WAIT`; absent everywhere else.
+   */
+  val revoteDeadlineMillis: Long? = null,
 ) {
 
   fun toFields(): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
@@ -87,6 +107,7 @@ data class DisconnectVoteState(
     if (deadlineMillis != null) put(DEADLINE_FIELD, deadlineMillis)
     if (answeredCount != 0) put(ANSWERED_FIELD, answeredCount)
     if (verdict != null) put(VERDICT_FIELD, verdict.name)
+    if (revoteDeadlineMillis != null) put(REVOTE_DEADLINE_FIELD, revoteDeadlineMillis)
   }
 
   companion object {
@@ -112,26 +133,54 @@ data class DisconnectVoteState(
     const val REPLACED_UIDS_FIELD: String = "disconnectReplacedUids"
 
     /**
-     * The heartbeat-staleness threshold: [detectionDue] fires at or after this
-     * much silence. S19 re-stamps `players/{uid}.lastSeenAt` every 30 s while
-     * the player's match app is alive, so 90 s tolerates two consecutive missed
-     * beats (a single missed beat is ~60 s of silence in the worst case) and
-     * still opens the ballot within about three intervals of a real drop.
-     *
-     * The direction of the error is deliberate: a false "disconnected" would
-     * borrow a PRESENT player's seat and put a ballot about them to the table —
-     * the costliest mistake this mechanism can make — so the threshold errs
-     * late. (A signal that never existed — no `lastSeenAt` — never detects:
-     * absence of evidence is not evidence of absence, and the seat keeps its
-     * ordinary decision timeouts instead of being taken from someone whose
-     * profile simply predates the heartbeat.)
+     * `matches/{matchId}.disconnectEpisodes` — per-seat disconnect-episode
+     * counts (owner ruling 2026-12-13): incremented at every detection and
+     * never reset by a reclaim, so repeated leave/rejoin cycles accumulate
+     * for the life of the match. The eighth detection replaces permanently
+     * (the flow's threshold) — below it a disconnected seat always stays
+     * reclaimable, and permanence otherwise comes only from the 7th
+     * inactivity takeover. Admin-written by the resolver like
+     * [REPLACED_UIDS_FIELD]; absent ⇒ no episodes yet (no migration).
      */
-    const val HEARTBEAT_STALE_AFTER_MILLIS: Long = 90_000L
+    const val EPISODES_FIELD: String = "disconnectEpisodes"
+
+    /** Trusted episode counts keyed by seat id; malformed entries drop out. */
+    fun parseEpisodes(raw: Any?): Map<String, Int> {
+      val map = raw as? Map<*, *> ?: return emptyMap()
+      val out = LinkedHashMap<String, Int>()
+      for ((key, value) in map) {
+        val seat = key as? String ?: continue
+        val count = asWholeLong(value) ?: continue
+        if (count < 0L || count > Int.MAX_VALUE) continue
+        out[seat] = count.toInt()
+      }
+      return out
+    }
+
+    /**
+     * The heartbeat-staleness threshold: [detectionDue] fires at or after this
+     * much silence. Owner ruling 2026-12-14 cancels the detection grace (was
+     * 90 s = three S19 intervals): S19 re-stamps `players/{uid}.lastSeenAt`
+     * every 30 s while the player's match app is alive, so the FIRST missed
+     * beat detects — one interval plus 5 s for the due beat itself to land.
+     * A literal zero is not expressible here: `lastSeenAt` is always in the
+     * past, so zero would call every live player gone at every poll.
+     *
+     * The tradeoff is the ruling's, recorded: one transiently missed beat
+     * can borrow a PRESENT player's seat and open a ballot about them; the
+     * next fresh beat sweeps the borrowal back, and the detection counts
+     * as an episode. (A signal that never existed — no `lastSeenAt` — still
+     * never detects: absence of evidence is not evidence of absence, and
+     * the seat keeps its ordinary decision timeouts instead of being taken
+     * from someone whose profile simply predates the heartbeat.)
+     */
+    const val HEARTBEAT_STALE_AFTER_MILLIS: Long = 35_000L
 
     const val SEAT_FIELD: String = "seatId"
     const val PHASE_FIELD: String = "phase"
     const val DETECTED_AT_FIELD: String = "detectedAtMillis"
     const val DEADLINE_FIELD: String = "deadlineMillis"
+    const val REVOTE_DEADLINE_FIELD: String = "revoteDeadlineMillis"
     const val ANSWERED_FIELD: String = "answeredCount"
     const val VERDICT_FIELD: String = "verdict"
 
@@ -146,6 +195,7 @@ data class DisconnectVoteState(
       PHASE_FIELD,
       DETECTED_AT_FIELD,
       DEADLINE_FIELD,
+      REVOTE_DEADLINE_FIELD,
       ANSWERED_FIELD,
       VERDICT_FIELD,
     )
@@ -181,17 +231,13 @@ data class DisconnectVoteState(
       lastSeenMillis != null && nowMillis >= lastSeenMillis + HEARTBEAT_STALE_AFTER_MILLIS
 
     /**
-     * THE PERMANENCE POLICY POINT — the one place the runtime decides WHEN a
-     * disconnected seat becomes permanently replaced. Owner confirmation of
-     * this reading is flagged in the S74 runtime report: the documents fix the
-     * charge table and the reclaimable-while-waiting rule, but not the exact
-     * transition instant, and this is the narrowest reading consistent with the
-     * ratified walk-through (2026-10-17 §6): the seat stays reclaimable through
-     * the whole 30 s ballot and through any granted 90 s pause, and the
-     * replacement fires only when that waiting ends with no reconnect — at the
-     * ballot's close for a `CONTINUE`/`NO_AGREEMENT` verdict, and at the pause's
-     * bound for a `WAIT` verdict. Every other site derives from this function;
-     * none re-derives the moment itself.
+     * The waiting-end instant for one closed ballot. Since the 2026-12-13
+     * owner ruling a disconnect alone never replaces permanently (only the
+     * eighth-episode exclusion and the 7th takeover do), this now serves
+     * only the WAIT bound: a WAIT verdict pauses until closedAt + 90 s, at
+     * which the flow re-opens the ballot instead of replacing. The
+     * CONTINUE/NO_AGREEMENT arm is retained for legacy REPLACED entries'
+     * recorded instant and the WAIT-bound computation's symmetry.
      */
     fun replacementAtMillis(closedAtMillis: Long, verdict: DisconnectVoteStatus): Long =
       when (verdict) {
@@ -214,6 +260,8 @@ data class DisconnectVoteState(
       if (detectedAt < 0L) return null
       val deadline = asWholeLong(entry[DEADLINE_FIELD])
       if (deadline != null && deadline < detectedAt) return null
+      val revoteDeadline = asWholeLong(entry[REVOTE_DEADLINE_FIELD])
+      if (revoteDeadline != null && revoteDeadline < detectedAt) return null
       val answered = asWholeLong(entry[ANSWERED_FIELD]) ?: 0L
       if (answered < 0L || answered > 3L) return null
       val verdictName = entry[VERDICT_FIELD] as? String
@@ -226,18 +274,25 @@ data class DisconnectVoteState(
       // corrupt state, not a phase to normalise.
       when (phase) {
         DisconnectVotePhase.HOLD ->
-          if (deadline != null || verdict != null) return null
+          // A settled verdict is allowed (CONTINUE / NO_AGREEMENT, kept while
+          // the bot plays on reclaimably); a bound is not — HOLD has no clock,
+          // and a WAIT verdict never lands here (it grants the WAIT pause).
+          if (deadline != null || revoteDeadline != null ||
+            verdict == DisconnectVoteStatus.WAIT
+          ) return null
         DisconnectVotePhase.VOTE ->
-          if (deadline == null || verdict != null) return null
+          if (deadline == null || verdict != null || revoteDeadline != null) return null
         DisconnectVotePhase.WAIT ->
           if (deadline == null || verdict != DisconnectVoteStatus.WAIT) return null
         DisconnectVotePhase.REPLACED ->
-          if (deadline == null || verdict == null) return null
+          // Verdict optional: the eighth-episode exclusion replaces with
+          // no ballot and therefore no verdict (2026-12-13 ruling).
+          if (deadline == null || revoteDeadline != null) return null
         DisconnectVotePhase.CANCELLED ->
           // A8.2 / Q36: cancelled is the one phase with no bounds and no
           // verdict — the ballot was killed, not closed. Either would be a
           // contradiction, exactly as a `HOLD` with a deadline is.
-          if (deadline != null || verdict != null) return null
+          if (deadline != null || verdict != null || revoteDeadline != null) return null
       }
       return DisconnectVoteState(
         seatId = seatId,
@@ -246,6 +301,7 @@ data class DisconnectVoteState(
         deadlineMillis = deadline,
         answeredCount = answered.toInt(),
         verdict = verdict,
+        revoteDeadlineMillis = revoteDeadline,
       )
     }
 
@@ -286,11 +342,17 @@ data class DisconnectVoteState(
      * window, else null. This is what the decision resolver consults: during
      * the pause no decision is resolved and no deadline runs — the pause is
      * "the table waits for its player" (A5.3 item 4), the one moment play is
-     * genuinely stopped.
+     * genuinely stopped. A reopened ballot during the pause
+     * ([revoteDeadlineMillis]) extends the effective end to its own close
+     * when that lands later: the pause holds until the ballot settles.
      */
     fun waitDeadlineMillis(voteRaw: Any?): Long? =
       parseAll(voteRaw).values.firstOrNull { it.phase == DisconnectVotePhase.WAIT }
-        ?.deadlineMillis
+        ?.let { state ->
+          val pauseEnd = state.deadlineMillis ?: return@let null
+          val revoteEnd = state.revoteDeadlineMillis
+          if (revoteEnd != null && revoteEnd > pauseEnd) revoteEnd else pauseEnd
+        }
 
     /**
      * The active ballot, if any: the single entry in `VOTE` (canonical seat

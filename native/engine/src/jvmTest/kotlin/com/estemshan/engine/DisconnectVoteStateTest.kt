@@ -2,6 +2,7 @@ package com.estemshan.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,10 +62,11 @@ class DisconnectVoteStateTest {
 
   @Test
   fun t16theStalenessThresholdIsTheRuntimesOwnDefinition() {
-    // The one place the runtime DEFINES the silence that counts as "gone":
-    // three S19 heartbeat intervals, so a single missed beat (worst case
-    // ~60 s of apparent silence) can never borrow a present player's seat.
-    assertEquals(90_000L, DisconnectVoteState.HEARTBEAT_STALE_AFTER_MILLIS)
+    // The one place the runtime DEFINES the silence that counts as "gone".
+    // Owner ruling 2026-12-14 cancels the detection grace (was 90 s = three
+    // S19 intervals): one 30 s interval plus 5 s for the due beat to land,
+    // so the first missed beat detects.
+    assertEquals(35_000L, DisconnectVoteState.HEARTBEAT_STALE_AFTER_MILLIS)
   }
 
   @Test
@@ -81,8 +83,12 @@ class DisconnectVoteStateTest {
       DisconnectVoteState.detectionDue(now - threshold, now),
     )
     assertFalse(
-      "a fresh beat (one interval old) is a live player",
+      "a beat exactly one interval old is inside its landing margin",
       DisconnectVoteState.detectionDue(now - 30_000L, now),
+    )
+    assertTrue(
+      "the first missed beat (interval + landing margin) is gone",
+      DisconnectVoteState.detectionDue(now - 35_000L, now),
     )
   }
 
@@ -147,9 +153,44 @@ class DisconnectVoteStateTest {
         vote(DisconnectVotePhase.WAIT, seat = "p1").toFields() + (DisconnectVoteState.VERDICT_FIELD to "CONTINUE"),
       ),
     )
-    assertNull(
-      "a replacement without its verdict is a contradiction",
+    // 2026-12-13 ruling: the eighth-episode exclusion replaces with no
+    // ballot and therefore no verdict — that shape must now parse.
+    assertNotNull(
+      "a replacement without its verdict parses (eighth-episode exclusion)",
       DisconnectVoteState.parse("p1", vote(DisconnectVotePhase.REPLACED, seat = "p1").toFields() - DisconnectVoteState.VERDICT_FIELD),
+    )
+    assertNotNull(
+      "a hold carrying its last verdict parses (CONTINUE returns to HOLD)",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.HOLD, seat = "p1").toFields() +
+          (DisconnectVoteState.VERDICT_FIELD to "CONTINUE"),
+      ),
+    )
+    // 2026-12-13: a reopened ballot inside the pause rides the WAIT entry.
+    assertNotNull(
+      "a wait carrying a revote bound parses",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.WAIT, seat = "p1").toFields() +
+          (DisconnectVoteState.REVOTE_DEADLINE_FIELD to 125_000L),
+      ),
+    )
+    assertNull(
+      "a revote bound outside WAIT is a contradiction",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.VOTE, seat = "p1").toFields() +
+          (DisconnectVoteState.REVOTE_DEADLINE_FIELD to 125_000L),
+      ),
+    )
+    assertNull(
+      "a hold carrying a WAIT verdict is a contradiction (WAIT grants the pause)",
+      DisconnectVoteState.parse(
+        "p1",
+        vote(DisconnectVotePhase.HOLD, seat = "p1").toFields() +
+          (DisconnectVoteState.VERDICT_FIELD to "WAIT"),
+      ),
     )
     assertNull(
       "more answers than the table has humans is a contradiction",

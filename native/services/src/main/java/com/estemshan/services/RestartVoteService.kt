@@ -1,6 +1,5 @@
 package com.estemshan.services
 
-import com.estemshan.engine.DisconnectVotePhase
 import com.estemshan.engine.RestartChoice
 import com.estemshan.engine.RestartRound
 import com.estemshan.engine.RestartStatus
@@ -308,9 +307,7 @@ class RestartVoteService(
     match.currentRound >= 1 && (match.completedRound ?: 0) < match.currentRound
 
   private fun hasLiveDisconnectBallot(match: MatchDoc): Boolean =
-    match.disconnectVote.values.any {
-      it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
-    }
+    match.hasLiveDisconnectVote() || match.manualPause != null
 
   /**
    * Expired-ballot settlement: resolve against the CURRENT electorate —

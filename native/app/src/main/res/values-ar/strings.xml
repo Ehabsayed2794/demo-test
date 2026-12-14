@@ -94,6 +94,7 @@
   <string name="online_disconnect_continue">كمّل بالبوت</string>
   <string name="online_disconnect_wait">استنّى</string>
   <string name="online_disconnect_waiting">بنتسنّى %1$d ثانية</string>
+  <string name="pause_vote_title">نوقف الماتش؟</string>
   <string name="online_takeover_removed">اتشال مقعدك بعد غياب متكرر.</string>
   <string name="online_leave_confirm_title">عايز تسيب المباراة؟</string>
   <string name="online_leave_confirm_body">هيتحسب إنك سيبت.</string>
@@ -221,9 +222,8 @@
        supplied by the owner 2026-12-13: نعيد الراوند) -->
   <string name="restart_round_open">نعيد الراوند</string>
   <string name="restart_vote_title">نعيد الراوند؟</string>
-  <string name="restart_vote_body">لازم الكل يوافق. الراوند هتبدأ من الأول من الداش كول.</string>
-  <string name="restart_vote_yes">أيوه، نعيد الراوند</string>
-  <string name="restart_vote_no">لا، نكمل لعب</string>
+  <string name="restart_vote_yes">ماشى</string>
+  <string name="restart_vote_no">لا</string>
 
   <string name="table_header">الجولة %1$d · اللمّة %2$d/13 · القطوع %3$s</string>
   <string name="table_round_complete">الجولة خلصت ✅</string>

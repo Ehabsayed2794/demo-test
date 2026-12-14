@@ -72,6 +72,19 @@ interface DisconnectVotePort {
   suspend fun restore(matchId: String): Restore
 
   /**
+   * "Continue with bot" during a granted WAIT pause (owner ruling
+   * 2026-12-13): reopen the same ballot immediately instead of serving the
+   * rest of the 90 s. The pause stays in force while the reopened ballot
+   * runs; only its CONTINUE / NO_AGREEMENT close resumes play — the seat
+   * settling in HOLD with the bot playing, still reclaimable by its owner.
+   * The answer uses the resolver's [Resolve] vocabulary: [Resolve.Advanced]
+   * when the ballot reopened, [Resolve.Waiting] when it was refused as
+   * not-yet-due (already reopened, another vote holding the table), and
+   * [Resolve.NotApplicable] in RANKED.
+   */
+  suspend fun revoteDuringPause(matchId: String): Resolve
+
+  /**
    * The resolver's outcomes, split by what the poll does next. [Advanced] and
    * [Waiting] both carry the SERVER's own next-look instant and differ only in
    * whether a transition was just committed — the distinction a bounded poll

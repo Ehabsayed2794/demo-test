@@ -23,7 +23,9 @@ package com.estemshan.engine
  * the ballot terminal **CANCELLED** — no expiry verdict, no stale completion, no second charge.
  *
  * Permanent replacement — the seat stops being reclaimable — is a caller-side transition;
- * the charge it records is fixed here per the same closure §1: UNRANKED → 2 Koz, ROOM → none
+ * since the 2026-12-13 owner ruling a disconnect alone never reaches it (only the eighth
+ * detected episode for the seat, or the 7th inactivity takeover, does). The charge it
+ * records is fixed here per the same closure §1: UNRANKED → 2 Koz, ROOM → none
  * (reaffirmed by A7.4 / O-03c, 2026-10-22: the replacement keeps its ratified charge, and
  * "no ROOM charge" means no charge for this path, not a blanket zero), and RANKED has no
  * entry — the disconnect vote does not exist in Ranked. Per option (a) the
@@ -64,7 +66,8 @@ object DisconnectVote {
   }
 
   /**
-   * The charge a PERMANENT disconnect replacement records (closure §1): [MatchMode.UNRANKED]
+   * The charge a PERMANENT disconnect replacement records (closure §1; reached only by the
+   * eighth-episode exclusion since 2026-12-13, or a legacy pre-ruling entry): [MatchMode.UNRANKED]
    * → [DisconnectVoteCharge.KOZ2]; [MatchMode.ROOM] → [DisconnectVoteCharge.NONE].
    *
    * `null` for [MatchMode.RANKED] — the entry does not exist: DEC-DISC-01 keeps the disconnect

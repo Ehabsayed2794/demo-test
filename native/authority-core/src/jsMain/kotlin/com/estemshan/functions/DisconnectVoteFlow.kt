@@ -5,6 +5,7 @@ import com.estemshan.engine.DisconnectVoteChoice
 import com.estemshan.engine.DisconnectVotePhase
 import com.estemshan.engine.DisconnectVoteState
 import com.estemshan.engine.DisconnectVoteStatus
+import com.estemshan.engine.ManualPauseState
 import com.estemshan.engine.MatchMode
 
 /**
@@ -16,13 +17,23 @@ import com.estemshan.engine.MatchMode
  * transaction that makes the writes atomic.
  *
  * **What this flow is.** DEC-DISC-01 / A5.2-A5.3, ratified by the owner's
- * 2026-10-17 walk-through. A seat's heartbeat goes quiet; from the instant that
- * is detected the seat plays the match's CONFIGURED bot (DEC-RD21-01) and the
- * game continues. ONE 30-second ballot goes to the remaining eligible humans
- * (majority = 2 of 3, [DisconnectVote]), a winning WAIT grants a bounded 90 s
- * pause AFTER the verdict, no agreement inside 30 s continues with the bot, and
- * a reconnect takes the seat back while the table is still waiting. In RANKED
- * the question is never asked ([modeEligible] is the one mode gate every front
+ * 2026-10-17 walk-through, as amended by the owner's 2026-12-13 overhaul
+ * (CANONICAL_RULES Amendment A9). A seat's heartbeat goes quiet; from the
+ * instant that is detected the seat plays the match's CONFIGURED bot
+ * (DEC-RD21-01) and the game continues. ONE 30-second ballot goes to the
+ * remaining eligible humans (majority = 2 of 3, [DisconnectVote]), a winning
+ * WAIT grants a bounded 90 s pause AFTER the verdict, and no agreement inside
+ * 30 s continues with the bot. The 2026-12-13 amendment: a disconnect alone
+ * NEVER replaces permanently any more. A CONTINUE / NO_AGREEMENT close lands
+ * the seat back in `HOLD` with its verdict recorded (bot playing, owner still
+ * reclaimable); a granted pause that expires REPEATS the ballot instead of
+ * replacing; and during a granted pause any eligible human may reopen the
+ * ballot immediately ([revote]) — "continue with the bot" without serving the
+ * full 90 s. The only disconnect-driven permanent replacement is the EIGHTH
+ * detected episode for the same seat (repeated leave/re-entry past seven),
+ * counted on `disconnectEpisodes` and never reset by a reclaim. Permanence
+ * otherwise comes only from the 7th inactivity takeover (S7). In RANKED the
+ * question is never asked ([modeEligible] is the one mode gate every front
  * door consults).
  *
  * **The one-ballot queue.** The ratified mechanics describe a single ballot
@@ -49,9 +60,10 @@ import com.estemshan.engine.MatchMode
  * drop and a frozen process are indistinguishable from the outside (R7), the
  * graceful-exit signal would miss exactly the drop this flow exists for, and
  * the only consequence here is a BORROWAL — never a departure, never a charge.
- * The one thing this layer must never do is mistake a quiet-but-present player
- * for a gone one, which is why the threshold errs late and a missing heartbeat
- * never detects at all.
+ * Owner ruling 2026-12-14 cancels the detection grace: the first missed beat
+ * (one interval plus its landing margin) borrows the seat and opens the ballot
+ * in the same pass — no 90 s wait anywhere. A quiet-but-present player's next
+ * fresh beat sweeps the borrowal back, and a missing heartbeat never detects.
  */
 object DisconnectVoteFlow {
 
@@ -78,8 +90,14 @@ object DisconnectVoteFlow {
     /** Nobody is holding the caller's seat — nothing to return. */
     const val NOT_HELD = "NOT_HELD"
 
-    /** The waiting ended: the seat is permanently the configured bot's. */
+    /** The waiting ended: the seat is permanently the configured bot's (eighth episode / legacy). */
     const val REPLACED = "REPLACED"
+
+    /** Another vote (Manual Pause) holds the table: one vote at a time. */
+    const val BUSY = "BUSY"
+
+    /** A reopened ballot is already running inside the pause. */
+    const val ALREADY_OPEN = "ALREADY_OPEN"
   }
 
   /** The applied-step vocabulary, one name per transition, highest priority last. */
@@ -87,10 +105,31 @@ object DisconnectVoteFlow {
     const val HELD = "HELD"
     const val OPENED = "OPENED"
     const val WAITED = "WAITED"
+
+    /** A ballot closed CONTINUE / NO_AGREEMENT: the seat settles back in HOLD, reclaimable. */
+    const val CONTINUED = "CONTINUED"
+
+    /** A granted pause expired (or was reopened early): the ballot repeats. */
+    const val REVOTED = "REVOTED"
+
+    /** A fresh heartbeat took a held seat back inside the resolver pass. */
+    const val RESTORED = "RESTORED"
+
     const val REPLACED = "REPLACED"
 
-    internal val rank = mapOf(HELD to 0, OPENED to 1, WAITED to 2, REPLACED to 3)
+    internal val rank = mapOf(
+      HELD to 0, RESTORED to 0, OPENED to 1, WAITED to 2,
+      CONTINUED to 2, REVOTED to 2, REPLACED to 3,
+    )
   }
+
+  /**
+   * The eighth detected disconnect episode for one seat permanently
+   * replaces it (owner ruling 2026-12-13: a seat that keeps leaving and
+   * re-entering past seven episodes is excluded and the configured bot
+   * finishes the match in it). Episodes 1–7 never replace.
+   */
+  const val EXCLUSION_EPISODE = 8
 
   /**
    * The resolver's retry floor, matching [TimeoutResolution.MIN_RETRY_AFTER_MILLIS]'s
@@ -114,8 +153,10 @@ object DisconnectVoteFlow {
 
     /**
      * A transition to write: [marker] replaces the whole `disconnectVote`
-     * field, [replacedUids] are appended to the flow's own provenance list,
-     * and [ballotDeletes] are the voter uids whose ballots end with this
+     * field, [replacedUids] are appended to the flow's own provenance list
+     * (only the eighth-episode exclusion appends), [episodes] replaces the
+     * whole `disconnectEpisodes` counter map when a detection incremented
+     * it, and [ballotDeletes] are the voter uids whose ballots end with this
      * transition (the ballot's own close — a `HOLD`/`WAIT`/detection step has
      * none).
      */
@@ -126,6 +167,7 @@ object DisconnectVoteFlow {
       val replacedUids: List<String>,
       val ballotDeletes: List<String>,
       val retryAfterMillis: Long,
+      val episodes: Map<String, Int> = emptyMap(),
     ) : Step
   }
 
@@ -173,6 +215,23 @@ object DisconnectVoteFlow {
       DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD]),
       fields,
     )
+
+  /**
+   * The uids whose heartbeat a resolver pass must read beyond [candidates]:
+   * the owners of seats that already carry an entry. A fresh heartbeat there
+   * means the owner is back, and the step sweeps the entry away (the
+   * resolver-side twin of the owner's own restore call).
+   */
+  fun entryUids(fields: Map<String, Any?>): List<String> {
+    val seats = seatsOf(fields)
+    return DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD]).keys
+      .sorted()
+      .mapNotNull { seats[it] }
+  }
+
+  /** True while a Manual Pause vote or pause sits on the document (one vote at a time). */
+  fun manualPauseOpen(fields: Map<String, Any?>): Boolean =
+    ManualPauseState.parse(fields[ManualPauseState.FIELD]) != null
 
   private fun candidates(
     seats: Map<String, String>,
@@ -228,9 +287,19 @@ object DisconnectVoteFlow {
 
   /** The open ballot whose 30 s window has passed, if any — the close is due. */
   fun dueBallot(fields: Map<String, Any?>, nowMillis: Long): DisconnectVoteState? {
-    val live = DisconnectVoteState.liveBallot(fields[DisconnectVoteState.VOTE_FIELD]) ?: return null
-    val deadline = live.deadlineMillis ?: return null
-    return if (nowMillis >= deadline) live else null
+    val entries = DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD])
+    val due = entries.values.filter { state ->
+      val deadline = ballotDeadlineOf(state)
+      deadline != null && nowMillis >= deadline
+    }
+    return due.minByOrNull { ballotDeadlineOf(it) ?: Long.MAX_VALUE }
+  }
+
+  /** The instant an open ballot (a `VOTE`, or a `WAIT` with a reopened ballot) closes. */
+  fun ballotDeadlineOf(state: DisconnectVoteState): Long? = when (state.phase) {
+    DisconnectVotePhase.VOTE -> state.deadlineMillis
+    DisconnectVotePhase.WAIT -> state.revoteDeadlineMillis
+    else -> null
   }
 
   /** One ballot document's answer to [seatId], or null when it answers something else. */
@@ -244,15 +313,18 @@ object DisconnectVoteFlow {
   // ── the resolver's one step ──────────────────────────────────────────
 
   /**
-   * One resolver pass over the committed document, in the ratified order:
-   * close a due ballot, end a due pause, detect newly dropped seats, then
-   * open the first queued ballot if the table is free. Cascading within one
-   * call is deliberate (a late poll settles the ballot AND starts the next
-   * one); the transaction re-derives everything from the committed document,
-   * so a racer at any point re-reads and finds the step already taken.
+   * One resolver pass over the committed document, in the ratified order
+   * (2026-12-13 overhaul): sweep seats whose owner is heartbeat-fresh again,
+   * close a due ballot, repeat the ballot for a due pause, detect newly
+   * dropped seats (counting episodes; the eighth replaces), then open the
+   * first queued ballot if the table is free. Cascading within one call is
+   * deliberate (a late poll settles the ballot AND starts the next one); the
+   * transaction re-derives everything from the committed document, so a
+   * racer at any point re-reads and finds the step already taken.
    *
    * [lastSeenByUid] carries the heartbeat reads for [candidates] and
-   * [ballotChoices] the recorded answers for a due ballot's electorate.
+   * [entryUids], and [ballotChoices] the recorded answers for a due ballot's
+   * electorate.
    */
   fun step(
     fields: Map<String, Any?>,
@@ -260,6 +332,8 @@ object DisconnectVoteFlow {
     lastSeenByUid: Map<String, Long?>,
     ballotChoices: Map<String, DisconnectVoteChoice>,
     restartVoteOpen: Boolean = false,
+    manualVoteOpen: Boolean = false,
+    voteKickOpen: Boolean = false,
   ): Step {
     if (!modeEligible(fields)) {
       return Step.NoWrite(
@@ -279,10 +353,14 @@ object DisconnectVoteFlow {
     val raw = fields[DisconnectVoteState.VOTE_FIELD]
     val entries = LinkedHashMap(DisconnectVoteState.parseAll(raw))
     val changed = LinkedHashSet<DisconnectVoteState>()
+    val removedSeats = LinkedHashSet<String>()
+    val episodes = LinkedHashMap(DisconnectVoteState.parseEpisodes(fields[DisconnectVoteState.EPISODES_FIELD]))
+    var episodesTouched = false
     val replacedUids = mutableListOf<String>()
     val deletes = LinkedHashSet<String>()
     var action: String? = null
     var actionSeat: String? = null
+    val manualOpen = manualVoteOpen || manualPauseOpen(fields)
 
     fun record(candidate: String, seatId: String) {
       val current = action
@@ -297,43 +375,124 @@ object DisconnectVoteFlow {
       changed += state
     }
 
-    // 1. Close a due ballot — the 30 s window ends, the majority decides.
-    val live = dueBallot(fields, nowMillis)
-    if (live != null) {
-      val closedAt = live.deadlineMillis ?: nowMillis
-      val status = DisconnectVote.decideVote(ballotChoices.values.toList())
-      // The waiting ends where the RULED window says it does: at the ballot's
-      // own close for CONTINUE/NO_AGREEMENT, and at the granted pause's bound
-      // for WAIT — never at this call's own clock, so a poll that arrives
-      // after the waiting already elapsed (a late trigger, a racer, nobody
-      // polling for minutes) records the ruled instants instead of re-granting
-      // time the table already served.
-      val replacementAt = DisconnectVoteState.replacementAtMillis(closedAt, status)
-      deletes += electorateUids(fields, live.seatId)
-      if (status == DisconnectVoteStatus.WAIT && nowMillis < replacementAt) {
-        apply(live.copy(phase = DisconnectVotePhase.WAIT, deadlineMillis = replacementAt, verdict = status))
-        record(Action.WAITED, live.seatId)
-      } else {
-        // CONTINUE / NO_AGREEMENT — or a WAIT whose granted pause already
-        // elapsed while no one was polling: the waiting ends here.
-        apply(live.copy(phase = DisconnectVotePhase.REPLACED, deadlineMillis = replacementAt, verdict = status))
-        seats[live.seatId]?.let { replacedUids += it }
-        record(Action.REPLACED, live.seatId)
+    // 0. Sweep seats whose owner is heartbeat-fresh again: the reconnect
+    //    already happened on the wire, so the borrowal ends here even if the
+    //    owner's own restore call never landed. A missing heartbeat proves
+    //    nothing (no signal ⇒ keep holding, exactly as detection treats it).
+    //    REPLACED (eighth episode / legacy) and CANCELLED never sweep.
+    for (entry in entries.values.toList()) {
+      if (entry.phase == DisconnectVotePhase.REPLACED ||
+        entry.phase == DisconnectVotePhase.CANCELLED
+      ) continue
+      val uid = seats[entry.seatId] ?: continue
+      val lastSeen = lastSeenByUid[uid] ?: continue
+      if (!DisconnectVoteState.detectionDue(lastSeen, nowMillis)) {
+        entries.remove(entry.seatId)
+        removedSeats += entry.seatId
+        if (entry.phase == DisconnectVotePhase.VOTE ||
+          (entry.phase == DisconnectVotePhase.WAIT && entry.revoteDeadlineMillis != null)
+        ) {
+          deletes += electorateUids(fields, entry.seatId)
+        }
+        record(Action.RESTORED, entry.seatId)
       }
     }
 
-    // 2. End a granted pause whose bound has passed: waiting excepted.
-    for (waiting in entries.values.filter { it.phase == DisconnectVotePhase.WAIT }) {
-      val deadline = waiting.deadlineMillis ?: continue
-      if (nowMillis < deadline) continue
-      apply(waiting.copy(phase = DisconnectVotePhase.REPLACED))
-      seats[waiting.seatId]?.let { replacedUids += it }
-      record(Action.REPLACED, waiting.seatId)
+    // 1. Close a due ballot — the 30 s window ends, the majority decides.
+    //    Read from the swept entries, so a ballot whose owner just came back
+    //    is ended by the sweep above, never settled here.
+    val live = entries.entries.sortedBy { it.key }
+      .firstOrNull { (_, state) ->
+        ballotDeadlineOf(state) != null && nowMillis >= ballotDeadlineOf(state)!!
+      }?.value
+    if (live != null) {
+      val closedAt = ballotDeadlineOf(live) ?: nowMillis
+      val status = DisconnectVote.decideVote(ballotChoices.values.toList())
+      deletes += electorateUids(fields, live.seatId)
+      if (status == DisconnectVoteStatus.WAIT) {
+        val pauseEndsAt = DisconnectVoteState.replacementAtMillis(closedAt, status)
+        if (nowMillis < pauseEndsAt) {
+          // The granted pause runs from the verdict — the ruled 90 s.
+          apply(
+            live.copy(
+              phase = DisconnectVotePhase.WAIT,
+              deadlineMillis = pauseEndsAt,
+              verdict = status,
+              revoteDeadlineMillis = null,
+            ),
+          )
+          record(Action.WAITED, live.seatId)
+        } else {
+          // Nobody polled while the pause ran: it has already elapsed, so
+          // the ballot REPEATS from now instead of granting served time —
+          // and never replaces (2026-12-13).
+          apply(
+            live.copy(
+              phase = DisconnectVotePhase.VOTE,
+              deadlineMillis = nowMillis + DisconnectVote.voteWindowSec * 1_000L,
+              answeredCount = 0,
+              verdict = null,
+              revoteDeadlineMillis = null,
+            ),
+          )
+          record(Action.REVOTED, live.seatId)
+        }
+      } else {
+        // CONTINUE / NO_AGREEMENT settle back in HOLD with the verdict
+        // recorded: the bot keeps playing the seat, and the owner can still
+        // reclaim it at any moment until a permanent path takes it.
+        apply(
+          live.copy(
+            phase = DisconnectVotePhase.HOLD,
+            deadlineMillis = null,
+            verdict = status,
+            revoteDeadlineMillis = null,
+          ),
+        )
+        record(Action.CONTINUED, live.seatId)
+      }
     }
 
-    // 3. Detect newly dropped seats: held from this instant, queued.
+    // 2. A granted pause whose bound has passed REPEATS its ballot
+    //    (2026-12-13): the table is asked again — wait another 90 s, or
+    //    continue with the bot (still reclaimable either way).
+    for (waiting in entries.values.filter { it.phase == DisconnectVotePhase.WAIT }) {
+      // A reopened ballot inside the pause settles first (step 1); while it
+      // is still open the pause simply holds until its own close.
+      if (waiting.revoteDeadlineMillis != null) continue
+      val deadline = waiting.deadlineMillis ?: continue
+      if (nowMillis < deadline) continue
+      apply(
+        waiting.copy(
+          phase = DisconnectVotePhase.VOTE,
+          deadlineMillis = nowMillis + DisconnectVote.voteWindowSec * 1_000L,
+          answeredCount = 0,
+          verdict = null,
+        ),
+      )
+      record(Action.REVOTED, waiting.seatId)
+    }
+
+    // 3. Detect newly dropped seats: held from this instant, queued. Every
+    //    detection is one episode on the seat's lifetime counter (never
+    //    reset by a reclaim); the EIGHTH replaces permanently at once.
     for (candidate in candidates(seats, entries, fields)) {
-      if (DisconnectVoteState.detectionDue(lastSeenByUid[candidate.uid], nowMillis)) {
+      if (!DisconnectVoteState.detectionDue(lastSeenByUid[candidate.uid], nowMillis)) continue
+      val episode = (episodes[candidate.seatId] ?: 0) + 1
+      episodes[candidate.seatId] = episode
+      episodesTouched = true
+      if (episode >= EXCLUSION_EPISODE) {
+        apply(
+          DisconnectVoteState(
+            seatId = candidate.seatId,
+            phase = DisconnectVotePhase.REPLACED,
+            detectedAtMillis = nowMillis,
+            deadlineMillis = nowMillis,
+          ),
+        )
+        replacedUids += candidate.uid
+        record(Action.REPLACED, candidate.seatId)
+      } else {
         apply(
           DisconnectVoteState(
             seatId = candidate.seatId,
@@ -346,15 +505,18 @@ object DisconnectVoteFlow {
     }
 
     // 4. Open the first queued ballot if the table is free (single ballot).
-    // A live Restart Round vote also holds the table: one vote at a time
-    // across mechanisms (owner ruling 2026-12-12, symmetric in
-    // RestartVoteService) — the queued ballot opens on a later pass.
+    // A live Restart Round vote, Manual Pause vote or Vote Kick vote also
+    // holds the table: one vote at a time across mechanisms (owner rulings
+    // 2026-12-12 and 2026-12-13, symmetric in those services) — the queued
+    // ballot opens on a later pass. A settled HOLD (a verdict already
+    // recorded) never reopens on its own: only a fresh detection queues a
+    // ballot.
     val liveNow = entries.values.any {
       it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
     }
-    if (!liveNow && !restartVoteOpen) {
+    if (!liveNow && !restartVoteOpen && !manualOpen && !voteKickOpen) {
       val queued = entries.entries.sortedBy { it.key }
-        .firstOrNull { it.value.phase == DisconnectVotePhase.HOLD }
+        .firstOrNull { it.value.phase == DisconnectVotePhase.HOLD && it.value.verdict == null }
       if (queued != null) {
         apply(
           queued.value.copy(
@@ -389,6 +551,7 @@ object DisconnectVoteFlow {
     }
 
     var marker: Any? = raw
+    for (seatId in removedSeats) marker = DisconnectVoteState.withoutSeat(marker, seatId)
     for (state in changed) marker = DisconnectVoteState.withEntry(marker, state)
     @Suppress("UNCHECKED_CAST")
     return Step.Applied(
@@ -398,6 +561,7 @@ object DisconnectVoteFlow {
       replacedUids = replacedUids,
       ballotDeletes = deletes.toList(),
       retryAfterMillis = retryAfter,
+      episodes = if (episodesTouched) LinkedHashMap(episodes) else emptyMap(),
     )
   }
 
@@ -423,6 +587,7 @@ object DisconnectVoteFlow {
       if (entry.phase == DisconnectVotePhase.VOTE || entry.phase == DisconnectVotePhase.WAIT) {
         consider(deadline)
       }
+      entry.revoteDeadlineMillis?.let { consider(it) }
     }
     val entryMap = entries.associateBy { it.seatId }
     for (candidate in candidates(seats, entryMap, fields)) {
@@ -462,9 +627,14 @@ object DisconnectVoteFlow {
     if (!modeEligible(fields)) {
       return Cast.NoWrite(Reason.NOT_APPLICABLE, "castDisconnectVote: this mode never asks the question.")
     }
-    val live = DisconnectVoteState.liveBallot(fields[DisconnectVoteState.VOTE_FIELD])
+    // The open ballot is a `VOTE`, or a `WAIT` carrying a reopened ballot
+    // during its pause (its close is the revote deadline, not the pause's).
+    val live = DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD])
+      .entries.sortedBy { it.key }
+      .firstOrNull { ballotDeadlineOf(it.value) != null }
+      ?.value
       ?: return Cast.NoWrite(Reason.NO_BALLOT, "castDisconnectVote: no ballot is open.")
-    val deadline = live.deadlineMillis
+    val deadline = ballotDeadlineOf(live)
       ?: return Cast.NoWrite(Reason.NO_BALLOT, "castDisconnectVote: no ballot is open.")
     if (nowMillis >= deadline) {
       return Cast.NoWrite(Reason.BALLOT_CLOSED, "castDisconnectVote: the ballot's window has passed.")
@@ -481,6 +651,84 @@ object DisconnectVoteFlow {
         live.copy(answeredCount = live.answeredCount + 1),
       ),
       castAtMillis = nowMillis,
+    )
+  }
+
+  // ── reopening the ballot during a granted pause ─────────────────────
+
+  /** One reopen-during-pause attempt's outcome. */
+  sealed interface Revote {
+    data class NoWrite(val reason: String, val message: String) : Revote
+    data class Reopened(
+      val seatId: String,
+      val marker: Map<String, Any?>,
+      val ballotDeletes: List<String>,
+      val deadlineMillis: Long,
+    ) : Revote
+  }
+
+  /**
+   * "Continue with bot" pressed during a granted WAIT pause (owner ruling
+   * 2026-12-13): any eligible human may reopen the same ballot immediately
+   * instead of serving the rest of the 90 s. The entry STAYS in `WAIT` — the
+   * pause remains in force while this ballot runs (its close rides
+   * [DisconnectVoteState.revoteDeadlineMillis]) — and only a CONTINUE /
+   * NO_AGREEMENT win resumes play, settling the seat in `HOLD`. A WAIT win
+   * grants a fresh 90 s from the new close. Pressing the button one-handed
+   * therefore never unpauses the table by itself. A press that lands after
+   * the pause's own bound is refused: the table already resumed and only the
+   * resolver's repeat brings the ballot back. A live Vote Kick also refuses
+   * the reopen — one vote at a time (A9.5).
+   */
+  fun revote(
+    fields: Map<String, Any?>,
+    uid: String,
+    nowMillis: Long,
+    restartVoteOpen: Boolean = false,
+    manualVoteOpen: Boolean = false,
+    voteKickOpen: Boolean = false,
+  ): Revote {
+    if (!modeEligible(fields)) {
+      return Revote.NoWrite(Reason.NOT_APPLICABLE, "revoteDisconnectVote: this mode never asks the question.")
+    }
+    if (restartVoteOpen || manualVoteOpen || voteKickOpen || manualPauseOpen(fields)) {
+      return Revote.NoWrite(Reason.BUSY, "revoteDisconnectVote: another vote holds the table.")
+    }
+    val waiting = DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD])
+      .entries.sortedBy { it.key }
+      .firstOrNull { it.value.phase == DisconnectVotePhase.WAIT }
+      ?.value
+      ?: return Revote.NoWrite(Reason.NO_BALLOT, "revoteDisconnectVote: no pause is running.")
+    if (uid !in electorateUids(fields, waiting.seatId)) {
+      return Revote.NoWrite(Reason.NOT_ELIGIBLE, "revoteDisconnectVote: this ballot does not ask you.")
+    }
+    waiting.revoteDeadlineMillis?.let { openDeadline ->
+      return if (nowMillis < openDeadline) {
+        Revote.NoWrite(Reason.ALREADY_OPEN, "revoteDisconnectVote: the ballot is already reopened.")
+      } else {
+        Revote.NoWrite(Reason.BALLOT_CLOSED, "revoteDisconnectVote: the reopened ballot's window has passed.")
+      }
+    }
+    // A WAIT whose own bound has passed is no longer a running pause: the
+    // resolver owes its ballot repeat, and a late press must not reopen (and
+    // so extend) a pause the table has already resumed from. Enforced here as
+    // well as in the callable so a retried request cannot race the repeat.
+    val pauseEnd = waiting.deadlineMillis
+    if (pauseEnd == null || nowMillis >= pauseEnd) {
+      return Revote.NoWrite(
+        Reason.NO_BALLOT,
+        "revoteDisconnectVote: the pause has ended; the resolver repeats the ballot.",
+      )
+    }
+    val deadline = nowMillis + DisconnectVote.voteWindowSec * 1_000L
+    return Revote.Reopened(
+      seatId = waiting.seatId,
+      marker = DisconnectVoteState.withEntry(
+        fields[DisconnectVoteState.VOTE_FIELD],
+        waiting.copy(answeredCount = 0, revoteDeadlineMillis = deadline),
+      ),
+      ballotDeletes = electorateUids(fields, waiting.seatId),
+      deadlineMillis = deadline,
     )
   }
 
@@ -531,10 +779,20 @@ object DisconnectVoteFlow {
         marker = DisconnectVoteState.withoutSeat(fields[DisconnectVoteState.VOTE_FIELD], seat),
         ballotDeletes = electorateUids(fields, seat),
       )
-      DisconnectVotePhase.HOLD, DisconnectVotePhase.WAIT -> Restore.Restored(
+      DisconnectVotePhase.HOLD -> Restore.Restored(
         seatId = seat,
         marker = DisconnectVoteState.withoutSeat(fields[DisconnectVoteState.VOTE_FIELD], seat),
         ballotDeletes = emptyList(),
+      )
+      DisconnectVotePhase.WAIT -> Restore.Restored(
+        seatId = seat,
+        marker = DisconnectVoteState.withoutSeat(fields[DisconnectVoteState.VOTE_FIELD], seat),
+        // A reopened ballot inside the pause has live ballots to end with it.
+        ballotDeletes = if (entry.revoteDeadlineMillis != null) {
+          electorateUids(fields, seat)
+        } else {
+          emptyList()
+        },
       )
     }
   }

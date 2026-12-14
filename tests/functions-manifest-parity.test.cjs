@@ -32,7 +32,12 @@ const EXPECTED_NAMES = [
   "reclaimInactiveSeat",
   "resolveDisconnectVote",
   "castDisconnectVote",
+  "revoteDisconnectVote",
   "restoreDisconnectedSeat",
+  // Manual Pause vote (owner ruling 2026-12-13).
+  "openManualPauseVote",
+  "castManualPauseVote",
+  "resolveManualPauseVote",
   "getMyRankedProfile",
   "getRankedLeaderboard",
   "scheduledSeasonReset",

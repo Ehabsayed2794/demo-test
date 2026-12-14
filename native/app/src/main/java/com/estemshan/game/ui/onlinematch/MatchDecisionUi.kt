@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import com.estemshan.engine.DisconnectVoteChoice
 import com.estemshan.engine.DisconnectVotePhase
 import com.estemshan.engine.DisconnectVoteState
+import com.estemshan.engine.ManualPausePhase
+import com.estemshan.engine.ManualPauseState
+import com.estemshan.engine.MatchMode
 import com.estemshan.game.R
 import com.estemshan.game.ui.theme.EstemshanTheme
 import com.estemshan.services.model.MatchDoc
@@ -61,15 +64,38 @@ data class DisconnectVoteUi(
   val ourSeat: String?,
   val ourSeatIsHeld: Boolean,
   val weCanVote: Boolean,
+  /** Close of a ballot reopened during the pause ("continue with bot"), when running. */
+  val revoteDeadlineMillis: Long? = null,
 ) {
-  val isBallotOpen: Boolean get() = phase == DisconnectVotePhase.VOTE && weCanVote
+  val isBallotOpen: Boolean
+    get() = (phase == DisconnectVotePhase.VOTE ||
+      (phase == DisconnectVotePhase.WAIT && revoteDeadlineMillis != null)) && weCanVote
   val isWaiting: Boolean get() = phase == DisconnectVotePhase.WAIT
   val isTerminal: Boolean get() = phase == DisconnectVotePhase.REPLACED || phase == DisconnectVotePhase.CANCELLED
+}
+
+/** The Manual Pause vote's public marker plus its derived countdown. */
+data class ManualPauseUi(
+  val phase: ManualPausePhase,
+  val answeredCount: Int,
+  val deadlineMillis: Long,
+  val revoteDeadlineMillis: Long? = null,
+  val remainingMillis: Long?,
+  val weCanVote: Boolean,
+) {
+  val ballotDeadlineMillis: Long?
+    get() = if (phase == ManualPausePhase.VOTE) deadlineMillis else revoteDeadlineMillis
+  val isBallotOpen: Boolean get() = ballotDeadlineMillis != null
+  val canVote: Boolean get() = isBallotOpen && weCanVote
+  val isWaiting: Boolean get() = phase == ManualPausePhase.WAIT
 }
 
 data class MatchDecisionUi(
   val voteKick: VoteKickUi? = null,
   val disconnectVote: DisconnectVoteUi? = null,
+  val manualPause: ManualPauseUi? = null,
+  /** The gear "Pause" row's lit/dimmed state: eligible here, and no manual ballot open (a WAIT without a reopened ballot can be reopened). */
+  val canOpenManualPause: Boolean = false,
   val ourSeatRemovedByTakeover: Boolean = false,
   val ourSeatPermanentlyReplaced: Boolean = false,
 )
@@ -108,13 +134,35 @@ fun buildMatchDecisionUi(
       ourSeat = seat,
       ourSeatIsHeld = seat == v.seatId,
       weCanVote = seat != null && seat != v.seatId &&
-        seat in doc.seats.keys && seat !in doc.botControlledSeats(),
+        seat in doc.seats.keys && seat !in doc.botControlledSeats() &&
+        seat !in doc.disconnectHeldSeats(),
+      revoteDeadlineMillis = v.revoteDeadlineMillis,
     )
   }
+  // The Manual Pause electorate, client-approximated (the server re-derives
+  // it): ROOM / UNRANKED only, seated, not bot-controlled, not disconnect-held.
+  val manualEligible = seat != null && doc.mode != MatchMode.RANKED &&
+    seat in doc.seats.keys && seat !in doc.botControlledSeats() &&
+    seat !in doc.disconnectHeldSeats()
+  val manual = doc.manualPause?.let { state: ManualPauseState ->
+    val effectiveEnd = maxOf(state.deadlineMillis, state.revoteDeadlineMillis ?: state.deadlineMillis)
+    ManualPauseUi(
+      phase = state.phase,
+      answeredCount = state.answeredCount,
+      deadlineMillis = state.deadlineMillis,
+      revoteDeadlineMillis = state.revoteDeadlineMillis,
+      remainingMillis = (effectiveEnd - nowMillis).coerceAtLeast(0),
+      weCanVote = manualEligible,
+    )
+  }
+  val canOpenManual = manualEligible &&
+    (manual == null || (manual.phase == ManualPausePhase.WAIT && manual.revoteDeadlineMillis == null))
   val ourUid = seat?.let { doc.seats[it] }
   return MatchDecisionUi(
     voteKick = vote,
     disconnectVote = disconnect,
+    manualPause = manual,
+    canOpenManualPause = canOpenManual,
     ourSeatRemovedByTakeover = ourUid != null && ourUid in doc.takeoverRemovedUids,
     ourSeatPermanentlyReplaced = ourUid != null && ourUid in doc.disconnectReplacedUids,
   )
@@ -133,6 +181,9 @@ fun DecisionMarkers(decisions: MatchDecisionUi, modifier: Modifier = Modifier) {
       add(stringResource(R.string.online_takeover_removed))
     }
     decisions.disconnectVote?.takeIf { it.isWaiting }?.remainingMillis?.let { ms ->
+      add(stringResource(R.string.online_disconnect_waiting, (ms / 1000L).coerceAtLeast(0) + 1))
+    }
+    decisions.manualPause?.takeIf { it.isWaiting }?.remainingMillis?.let { ms ->
       add(stringResource(R.string.online_disconnect_waiting, (ms / 1000L).coerceAtLeast(0) + 1))
     }
     decisions.voteKick?.takeIf { it.isOpen }?.let { vk ->

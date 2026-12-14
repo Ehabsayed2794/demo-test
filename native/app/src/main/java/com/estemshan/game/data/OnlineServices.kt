@@ -4,7 +4,9 @@ import com.estemshan.engine.GameSession
 import com.estemshan.services.CoroutineMatchScheduler
 import com.estemshan.services.CallableDecisionTimeout
 import com.estemshan.services.CallableDisconnectVote
+import com.estemshan.services.CallableManualPause
 import com.estemshan.services.DisconnectVotePort
+import com.estemshan.services.ManualPausePort
 import com.estemshan.services.CallableMatchmaking
 import com.estemshan.services.CallableRankDownJoin
 import com.estemshan.services.CallableSeatReclaim
@@ -241,6 +243,7 @@ object OnlineServices {
 
   /** S74 — the disconnect-vote callables. Lazy for the same reason as [timeouts]. */
   val disconnectVotes: DisconnectVotePort by lazy { CallableDisconnectVote(FirebaseModule.functions) }
+  val manualPauses: ManualPausePort by lazy { CallableManualPause(FirebaseModule.functions) }
 
   /**
    * V1 account deletion (owner ruling 2026-12-01 §6) — the `deleteAccount`

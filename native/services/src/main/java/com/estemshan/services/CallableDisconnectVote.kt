@@ -31,6 +31,7 @@ class CallableDisconnectVote(
   private val resolveCallable = functions.getHttpsCallable(RESOLVE_NAME)
   private val castCallable = functions.getHttpsCallable(CAST_NAME)
   private val restoreCallable = functions.getHttpsCallable(RESTORE_NAME)
+  private val revoteCallable = functions.getHttpsCallable(REVOTE_NAME)
 
   override suspend fun resolve(matchId: String): DisconnectVotePort.Resolve {
     val data = try {
@@ -74,10 +75,23 @@ class CallableDisconnectVote(
     return DisconnectVoteResponse.forRestoreData(data)
   }
 
+  override suspend fun revoteDuringPause(matchId: String): DisconnectVotePort.Resolve {
+    val data = try {
+      revoteCallable.call(mapOf(MATCH_ID to matchId)).await().getData()
+    } catch (e: FirebaseFunctionsException) {
+      return DisconnectVoteResponse.forResolveCode(e.code)
+    } catch (e: Exception) {
+      return DisconnectVotePort.Resolve.Retryable
+    }
+
+    return DisconnectVoteResponse.forResolveData(data)
+  }
+
   private companion object {
     const val RESOLVE_NAME = "resolveDisconnectVote"
     const val CAST_NAME = "castDisconnectVote"
     const val RESTORE_NAME = "restoreDisconnectedSeat"
+    const val REVOTE_NAME = "revoteDisconnectVote"
     const val MATCH_ID = "matchId"
     const val CHOICE = "choice"
   }
