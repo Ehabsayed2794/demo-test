@@ -317,6 +317,75 @@ class ManualPauseFlowTest {
     )
   }
 
+  // ── the solo electorate: no ballot at all (owner ruling 2026-12-14) ──
+
+  private val soloBotSeats = listOf("p2", "p3", "p4")
+
+  @Test
+  fun aSoloHumanPausesDirectlyWithoutABallot() {
+    val opened = ManualPauseFlow.open(
+      matchFields(botSeats = soloBotSeats), "u1", anchor,
+    ) as ManualPauseFlow.Open.Opened
+    assertEquals(ManualPauseFlow.Action.WAITED, opened.action)
+    assertEquals("WAIT", opened.marker[ManualPauseState.PHASE_FIELD])
+    assertEquals(anchor + 90_000L, opened.marker[ManualPauseState.DEADLINE_FIELD])
+    assertEquals("WAIT", opened.marker[ManualPauseState.VERDICT_FIELD])
+    assertEquals(1, opened.marker[ManualPauseState.ANSWERED_FIELD])
+    assertEquals(anchor + 90_000L, opened.deadlineMillis)
+
+    val endsAt = anchor + 90_000L
+    val during = ManualPauseFlow.open(
+      matchFields(manual = waitState(endsAt = endsAt), botSeats = soloBotSeats),
+      "u1", anchor + 10_000L,
+    )
+    assertEquals(ManualPauseFlow.Open.AlreadyOpen, during)
+
+    val afterExpiry = ManualPauseFlow.open(
+      matchFields(manual = waitState(endsAt = endsAt), botSeats = soloBotSeats),
+      "u1", endsAt,
+    ) as ManualPauseFlow.Open.Opened
+    assertEquals(ManualPauseFlow.Action.WAITED, afterExpiry.action)
+    assertEquals(endsAt + 90_000L, afterExpiry.marker[ManualPauseState.DEADLINE_FIELD])
+  }
+
+  @Test
+  fun aSoloChoiceAppliesImmediatelyWithoutABallot() {
+    val solo = matchFields(botSeats = soloBotSeats)
+    val paused = ManualPauseFlow.cast(
+      solo, "u1", DisconnectVoteChoice.WAIT, anchor, hasExistingBallot = false,
+    ) as ManualPauseFlow.Cast.Paused
+    assertEquals(anchor + 90_000L, paused.marker[ManualPauseState.DEADLINE_FIELD])
+
+    val resumed = ManualPauseFlow.cast(
+      matchFields(manual = waitState(), botSeats = soloBotSeats),
+      "u1", DisconnectVoteChoice.CONTINUE, anchor + 10_000L, hasExistingBallot = false,
+    ) as ManualPauseFlow.Cast.Resumed
+    assertEquals(anchor + 10_000L, resumed.castAtMillis)
+
+    val wrongSeat = ManualPauseFlow.cast(
+      solo, "u2", DisconnectVoteChoice.WAIT, anchor, hasExistingBallot = false,
+    ) as ManualPauseFlow.Cast.NoWrite
+    assertEquals(ManualPauseFlow.Reason.NOT_ELIGIBLE, wrongSeat.reason)
+
+    val resumeNothing = ManualPauseFlow.cast(
+      solo, "u1", DisconnectVoteChoice.CONTINUE, anchor, hasExistingBallot = false,
+    ) as ManualPauseFlow.Cast.NoWrite
+    assertEquals(ManualPauseFlow.Reason.NO_BALLOT, resumeNothing.reason)
+  }
+
+  @Test
+  fun aSoloExpiredPauseResumesInsteadOfRepeatingTheBallot() {
+    val endsAt = anchor + 120_000L
+    val step = ManualPauseFlow.step(
+      matchFields(manual = waitState(endsAt = endsAt), botSeats = soloBotSeats),
+      endsAt,
+      emptyMap(),
+    ) as ManualPauseFlow.Step.Applied
+    assertEquals(ManualPauseFlow.Action.CONTINUED, step.action)
+    assertTrue(step.clearMarker)
+    assertNull(step.marker)
+  }
+
   // ── the one-transaction writes ───────────────────────────────────────
 
   private class FakeDb(
@@ -399,6 +468,49 @@ class ManualPauseFlowTest {
     assertEquals(ManualPauseFlow.Reason.NO_BALLOT, response["reason"])
     assertNull(db.written, "a stale reopen cannot extend the pause the table just left")
     assertTrue(db.deletedBallots.isEmpty())
+  }
+
+  @Test
+  fun aSoloOpenWritesADirectPauseInOneTransaction() = runTest {
+    val db = FakeDb(doc = matchFields(botSeats = soloBotSeats, version = 4))
+
+    val response = openManualPauseOnce(db, fakeRequest("u1"), clockAtAnchor)
+
+    assertEquals(true, response["opened"])
+    assertEquals(ManualPauseFlow.Action.WAITED, response["action"])
+    assertEquals(90_000L, response["retryAfterMillis"])
+    assertEquals(5, db.written!!["version"])
+    assertEquals("WAIT", markerOf(db.written)!![ManualPauseState.PHASE_FIELD])
+    assertEquals(anchor + 90_000L, markerOf(db.written)!![ManualPauseState.DEADLINE_FIELD])
+    assertEquals(listOf("u1"), db.deletedBallots)
+    assertTrue(db.writtenBallots.isEmpty(), "no ballot document exists in the solo electorate")
+  }
+
+  @Test
+  fun aSoloChoiceAppliesInOneTransactionWithoutABallotDocument() = runTest {
+    val pauser = FakeDb(doc = matchFields(botSeats = soloBotSeats, version = 2))
+    val paused = castManualPauseOnce(pauser, fakeRequest("u1", choice = "WAIT"), clockAtAnchor)
+    assertEquals(true, paused["recorded"])
+    assertEquals(ManualPauseFlow.Action.WAITED, paused["action"])
+    assertEquals(anchor + 90_000L, markerOf(pauser.written)!![ManualPauseState.DEADLINE_FIELD])
+    assertTrue(pauser.writtenBallots.isEmpty(), "a direct pause writes no ballot")
+    assertEquals(listOf("u1"), pauser.deletedBallots)
+
+    val resumer = FakeDb(
+      doc = matchFields(manual = waitState(), botSeats = soloBotSeats, version = 2),
+    )
+    val resumed = castManualPauseOnce(
+      resumer, fakeRequest("u1", choice = "CONTINUE"), DecisionClock { anchor + 10_000L },
+    )
+    assertEquals(true, resumed["recorded"])
+    assertEquals(ManualPauseFlow.Action.CONTINUED, resumed["action"])
+    assertTrue(resumer.written!!.containsKey(ManualPauseState.FIELD), "the marker is deleted")
+    assertNull(
+      resumer.written!![ManualPauseState.FIELD] as? Map<*, *>,
+      "a solo resume deletes the field (FieldValue.delete), never an empty marker",
+    )
+    assertTrue(resumer.writtenBallots.isEmpty(), "a direct resume writes no ballot")
+    assertEquals(listOf("u1"), resumer.deletedBallots)
   }
 
   @Test

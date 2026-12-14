@@ -942,8 +942,28 @@ that arrives after the pause's own bound is refused — the table has already re
 the resolver's repeat is the only path back to a ballot — so a stale «نكمل بالبوت» /
 continue-playing press can never re-pause the table.
 
-**What A9 does not change.** The detection signal and threshold (90 s of heartbeat
-silence), the electorate exclusions, the single-ballot queue, the 7th takeover's
-immediate fire and ballot cancellation (A8.2), every charge value, and RANKED's
-absence are all untouched.
+**Owner clarification (2026-12-14, F4/F5).** At a granted pause's expiry the repeat
+ballot runs over the **resumed** table — play does not stop for the repeat (the early
+reopen during the pause in A9.4 is the opposite shape: the pause holds until that
+ballot settles). The gear "Pause" row exists in ROOM and Play vs AI; where exactly one
+human is eligible there is **no ballot at all** — the sole human pauses directly,
+WAIT/CONTINUE choices apply immediately, and expiry resumes play instead of repeating
+a question nobody else can answer (Restart Round already passes solo at open by the
+initiator's auto-YES). Manual-pause choice copy, owner wording: AR «نكمل لعب» /
+«نستني» — never the disconnect pair, which names the bot.
+
+**Detection grace cancelled (owner ruling 2026-12-14).** The old 90 s of
+heartbeat silence (three S19 intervals) is gone: a seat is detected at the
+**first missed beat** — 35 s of silence (one 30 s interval + 5 s for the due
+beat to land) — and from that instant the bot plays the seat and the ballot
+opens in the same pass. A literal zero is not expressible (the last beat is
+always in the past, so zero would call every live player gone). The accepted
+tradeoff: one transiently missed beat can borrow a present seat until the
+next fresh beat sweeps it back; the detection counts as an episode.
+
+**What A9 does not change.** The detection signal (the player's own
+heartbeat; a missing signal never detects), the electorate exclusions, the
+single-ballot queue, the 7th takeover's immediate fire and ballot
+cancellation (A8.2), every charge value, and RANKED's absence are all
+untouched.
 

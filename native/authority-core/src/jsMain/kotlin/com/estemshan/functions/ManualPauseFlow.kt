@@ -24,9 +24,19 @@ import com.estemshan.engine.MatchMode
  * ([ManualPauseVote.decide]): at least two answers on one side and strictly
  * more than the other. A winning WAIT pauses the match for the same bounded
  * 90 seconds as the disconnect flow; when the pause expires the ballot
- * REPEATS; and during the pause any eligible human may reopen the ballot
- * immediately (the pause stays in force until that ballot settles — only a
- * CONTINUE / NO_AGREEMENT win resumes play). Frequency is unlimited.
+ * REPEATS over the resumed table (owner confirmation 2026-12-14: play does
+ * not stop for the repeat); and during the pause any eligible human may
+ * reopen the ballot immediately (the pause stays in force until that ballot
+ * settles — only a CONTINUE / NO_AGREEMENT win resumes play). Frequency is
+ * unlimited.
+ *
+ * **The solo exception (owner ruling 2026-12-14).** The gear "Pause" row
+ * exists in ROOM and Play vs AI. Where exactly one human is eligible there
+ * is no ballot at all: opening pauses directly for 90 s, a WAIT/CONTINUE
+ * choice applies immediately (extend / resume), and expiry simply resumes
+ * play instead of repeating a question nobody else can answer. (Restart
+ * Round already behaves this way solo: the initiator's auto-YES passes at
+ * open.)
  *
  * **The mode gate.** ROOM and UNRANKED only, RANKED never — the same gate
  * the disconnect vote lives behind, and the reason the gear row renders
@@ -127,6 +137,9 @@ object ManualPauseFlow {
       }
   }
 
+  /** True when exactly one eligible human remains (Play vs AI): no ballot is held there. */
+  fun isSoloElectorate(fields: Map<String, Any?>): Boolean = electorateUids(fields).size == 1
+
   /** The instant an open manual ballot closes: the VOTE bound, or a reopened WAIT ballot's. */
   fun ballotDeadlineOf(state: ManualPauseState): Long? = when (state.phase) {
     ManualPausePhase.VOTE -> state.deadlineMillis
@@ -185,6 +198,29 @@ object ManualPauseFlow {
     if (restartVoteOpen || voteKickOpen || disconnectBallotOpen(fields)) {
       return Open.NoWrite(Reason.BUSY, "openManualPauseVote: another vote holds the table.")
     }
+    // Solo (owner ruling 2026-12-14): one eligible human, no ballot — the
+    // press pauses directly for a bounded 90 s. A press during a running
+    // pause is already open (the pause screen's own choices apply through
+    // `cast`); a press on an expired marker is a fresh direct pause.
+    if (electorate.size == 1) {
+      val activePause = state?.phase == ManualPausePhase.WAIT &&
+        state.revoteDeadlineMillis == null && nowMillis < state.deadlineMillis
+      val activeRevote = state?.phase == ManualPausePhase.WAIT &&
+        state.revoteDeadlineMillis?.let { nowMillis < it } == true
+      if (activePause || activeRevote) return Open.AlreadyOpen
+      val pauseEnd = nowMillis + ManualPauseVote.waitWindowSec * 1_000L
+      return Open.Opened(
+        action = Action.WAITED,
+        marker = ManualPauseState(
+          phase = ManualPausePhase.WAIT,
+          deadlineMillis = pauseEnd,
+          answeredCount = 1,
+          verdict = DisconnectVoteStatus.WAIT,
+        ).toFields(),
+        ballotDeletes = electorate,
+        deadlineMillis = pauseEnd,
+      )
+    }
     val deadline = nowMillis + ManualPauseVote.voteWindowSec * 1_000L
     return if (state?.phase == ManualPausePhase.WAIT) {
       state.revoteDeadlineMillis?.let { openDeadline ->
@@ -232,12 +268,23 @@ object ManualPauseFlow {
       val marker: Map<String, Any?>,
       val castAtMillis: Long,
     ) : Cast
+
+    /** Solo direct choice (owner ruling 2026-12-14): WAIT pauses/extends now, no ballot stored. */
+    data class Paused(
+      val marker: Map<String, Any?>,
+      val castAtMillis: Long,
+    ) : Cast
+
+    /** Solo direct choice (owner ruling 2026-12-14): CONTINUE resumes now, marker cleared. */
+    data class Resumed(val castAtMillis: Long) : Cast
   }
 
   /**
    * One eligible human's answer. First answer stands, exactly like the
    * disconnect cast; nothing here settles the ballot — the majority is the
-   * resolver's close.
+   * resolver's close. In the solo electorate (owner ruling 2026-12-14) the
+   * choice is not a ballot at all: WAIT pauses/extends for a fresh bounded
+   * 90 s and CONTINUE resumes immediately, applied by this call itself.
    */
   fun cast(
     fields: Map<String, Any?>,
@@ -248,6 +295,29 @@ object ManualPauseFlow {
   ): Cast {
     if (!modeEligible(fields)) {
       return Cast.NoWrite(Reason.NOT_APPLICABLE, "castManualPauseVote: this mode never asks the question.")
+    }
+    val electorate = electorateUids(fields)
+    if (electorate.size == 1) {
+      if (uid != electorate[0]) {
+        return Cast.NoWrite(Reason.NOT_ELIGIBLE, "castManualPauseVote: this vote does not ask you.")
+      }
+      val stateNow = ManualPauseState.parse(fields[ManualPauseState.FIELD])
+      return when (choice) {
+        DisconnectVoteChoice.WAIT -> Cast.Paused(
+          marker = ManualPauseState(
+            phase = ManualPausePhase.WAIT,
+            deadlineMillis = nowMillis + ManualPauseVote.waitWindowSec * 1_000L,
+            answeredCount = 1,
+            verdict = DisconnectVoteStatus.WAIT,
+          ).toFields(),
+          castAtMillis = nowMillis,
+        )
+        DisconnectVoteChoice.CONTINUE -> if (stateNow == null) {
+          Cast.NoWrite(Reason.NO_BALLOT, "castManualPauseVote: no pause is running.")
+        } else {
+          Cast.Resumed(castAtMillis = nowMillis)
+        }
+      }
     }
     val state = ManualPauseState.parse(fields[ManualPauseState.FIELD])
       ?: return Cast.NoWrite(Reason.NO_BALLOT, "castManualPauseVote: no ballot is open.")
@@ -341,6 +411,16 @@ object ManualPauseFlow {
             ballotDeletes = electorate,
             retryAfterMillis = pauseEndsAt - nowMillis,
           )
+        } else if (electorate.size == 1) {
+          // Solo (owner ruling 2026-12-14): nobody else can be asked — the
+          // elapsed pause simply ends and play resumes.
+          Step.Applied(
+            action = Action.CONTINUED,
+            marker = null,
+            clearMarker = true,
+            ballotDeletes = electorate,
+            retryAfterMillis = retryIdle,
+          )
         } else {
           // Nobody polled while the pause ran: it already elapsed, so the
           // ballot repeats from now instead of granting served time.
@@ -393,6 +473,15 @@ object ManualPauseFlow {
             Reason.NOT_YET_DUE,
             "resolveManualPauseVote: a restart vote holds the table.",
             MIN_RETRY_AFTER_MILLIS,
+          )
+          electorate.size == 1 -> Step.Applied(
+            // Solo (owner ruling 2026-12-14): no repeat ballot to ask —
+            // the pause ends and play simply resumes.
+            action = Action.CONTINUED,
+            marker = null,
+            clearMarker = true,
+            ballotDeletes = electorate,
+            retryAfterMillis = retryIdle,
           )
           else -> Step.Applied(
             action = Action.REVOTED,

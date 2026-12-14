@@ -60,9 +60,10 @@ import com.estemshan.engine.MatchMode
  * drop and a frozen process are indistinguishable from the outside (R7), the
  * graceful-exit signal would miss exactly the drop this flow exists for, and
  * the only consequence here is a BORROWAL — never a departure, never a charge.
- * The one thing this layer must never do is mistake a quiet-but-present player
- * for a gone one, which is why the threshold errs late and a missing heartbeat
- * never detects at all.
+ * Owner ruling 2026-12-14 cancels the detection grace: the first missed beat
+ * (one interval plus its landing margin) borrows the seat and opens the ballot
+ * in the same pass — no 90 s wait anywhere. A quiet-but-present player's next
+ * fresh beat sweeps the borrowal back, and a missing heartbeat never detects.
  */
 object DisconnectVoteFlow {
 

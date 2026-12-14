@@ -207,6 +207,42 @@ suspend fun castManualPauseOnce(
         put("already", true)
       }
 
+      is ManualPauseFlow.Cast.Paused -> {
+        // Solo direct choice (owner ruling 2026-12-14): no ballot document
+        // is written — the pause marker itself is the applied choice.
+        val updates = LinkedHashMap<String, Any?>()
+        updates[ManualPauseState.FIELD] = cast.marker
+        updates["version"] = ((fresh["version"] as? Number)?.toInt() ?: 0) + 1
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        tx.updateMatch(matchId, updates)
+        for (voter in ManualPauseFlow.electorateUids(fresh)) {
+          tx.deleteBallot(matchId, voter)
+        }
+        buildMap {
+          put("ok", true)
+          put("recorded", true)
+          put("action", ManualPauseFlow.Action.WAITED)
+        }
+      }
+
+      is ManualPauseFlow.Cast.Resumed -> {
+        // Solo direct choice (owner ruling 2026-12-14): resume now — the
+        // marker is deleted in this transaction, no ballot is settled.
+        val updates = LinkedHashMap<String, Any?>()
+        updates[ManualPauseState.FIELD] = FieldValue.delete()
+        updates["version"] = ((fresh["version"] as? Number)?.toInt() ?: 0) + 1
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        tx.updateMatch(matchId, updates)
+        for (voter in ManualPauseFlow.electorateUids(fresh)) {
+          tx.deleteBallot(matchId, voter)
+        }
+        buildMap {
+          put("ok", true)
+          put("recorded", true)
+          put("action", ManualPauseFlow.Action.CONTINUED)
+        }
+      }
+
       is ManualPauseFlow.Cast.Recorded -> {
         tx.writeBallot(matchId, uid, ManualPauseState.ballotFields(choice, cast.castAtMillis))
         val updates = LinkedHashMap<String, Any?>()

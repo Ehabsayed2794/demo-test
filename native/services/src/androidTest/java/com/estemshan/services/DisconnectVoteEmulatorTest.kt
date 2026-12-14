@@ -120,9 +120,10 @@ class DisconnectVoteEmulatorTest {
 
     /**
      * S74's detection threshold — the runtime's own
-     * `HEARTBEAT_STALE_AFTER_MILLIS`: 3 × S19's 30 s heartbeat cadence.
-     * Seeding "silent for two minutes" is unambiguously past it without
-     * camping on the boundary, which is a jsTest pin, not this suite's.
+     * `HEARTBEAT_STALE_AFTER_MILLIS`: one S19 30 s heartbeat interval plus a
+     * 5 s landing margin (owner ruling 2026-12-14 cancelled the old 90 s
+     * grace). Seeding "silent for two minutes" is unambiguously past it
+     * without camping on the boundary, which is a jsTest pin, not this suite's.
      */
     const val SILENT_FOR_MILLIS = 120_000L
 

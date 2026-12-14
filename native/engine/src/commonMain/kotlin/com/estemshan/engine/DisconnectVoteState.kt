@@ -159,20 +159,22 @@ data class DisconnectVoteState(
 
     /**
      * The heartbeat-staleness threshold: [detectionDue] fires at or after this
-     * much silence. S19 re-stamps `players/{uid}.lastSeenAt` every 30 s while
-     * the player's match app is alive, so 90 s tolerates two consecutive missed
-     * beats (a single missed beat is ~60 s of silence in the worst case) and
-     * still opens the ballot within about three intervals of a real drop.
+     * much silence. Owner ruling 2026-12-14 cancels the detection grace (was
+     * 90 s = three S19 intervals): S19 re-stamps `players/{uid}.lastSeenAt`
+     * every 30 s while the player's match app is alive, so the FIRST missed
+     * beat detects — one interval plus 5 s for the due beat itself to land.
+     * A literal zero is not expressible here: `lastSeenAt` is always in the
+     * past, so zero would call every live player gone at every poll.
      *
-     * The direction of the error is deliberate: a false "disconnected" would
-     * borrow a PRESENT player's seat and put a ballot about them to the table —
-     * the costliest mistake this mechanism can make — so the threshold errs
-     * late. (A signal that never existed — no `lastSeenAt` — never detects:
-     * absence of evidence is not evidence of absence, and the seat keeps its
-     * ordinary decision timeouts instead of being taken from someone whose
-     * profile simply predates the heartbeat.)
+     * The tradeoff is the ruling's, recorded: one transiently missed beat
+     * can borrow a PRESENT player's seat and open a ballot about them; the
+     * next fresh beat sweeps the borrowal back, and the detection counts
+     * as an episode. (A signal that never existed — no `lastSeenAt` — still
+     * never detects: absence of evidence is not evidence of absence, and
+     * the seat keeps its ordinary decision timeouts instead of being taken
+     * from someone whose profile simply predates the heartbeat.)
      */
-    const val HEARTBEAT_STALE_AFTER_MILLIS: Long = 90_000L
+    const val HEARTBEAT_STALE_AFTER_MILLIS: Long = 35_000L
 
     const val SEAT_FIELD: String = "seatId"
     const val PHASE_FIELD: String = "phase"

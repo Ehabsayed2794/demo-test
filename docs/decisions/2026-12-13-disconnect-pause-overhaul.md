@@ -120,3 +120,43 @@ run and each was caught by its intended tests: removing the step's
 guard, and the manual pause-expiry guard. The Vote Kick ↔ disconnect
 emulator test is added but, like the rest of the instrumented suite, runs
 in CI only.
+
+## 2026-12-14 — owner answers F4/F5 + manual-pause copy
+
+- **F4 (confirmed as built).** When a granted 90 s pause expires, play
+  resumes and the ballot repeats over the live table — the repeat never
+  stops play. (The during-pause reopen keeps the opposite shape: the pause
+  holds until that ballot settles.) No code change.
+- **F5 (new solo rule).** The gear "Pause" row exists in ROOM and Play vs
+  AI. Where exactly one human is eligible there is no ballot at all —
+  the sole human pauses directly, WAIT/CONTINUE choices apply
+  immediately, and expiry resumes play instead of repeating. Implemented
+  in `ManualPauseFlow` (`open` grants the WAIT directly, `cast` applies
+  `Paused`/`Resumed` with no ballot document, `step` clears on expiry) and
+  `ManualPauseDb` (marker write / field delete in the same transaction).
+  Restart Round already passes solo at open. The multi-human majority is
+  untouched.
+- **Copy (owner wording).** Manual-pause choices: AR «نكمل لعب» /
+  «نستني». The disconnect pair («كمّل بالبوت» / «استنّى») names a bot and
+  stays exclusive to the disconnect ballot. App string resources land
+  with the S12 overlay card; the Arabic above is recorded verbatim here
+  and in CANONICAL_RULES A9.
+- **Detection grace cancelled (owner ruling 2026-12-14).**
+  `HEARTBEAT_STALE_AFTER_MILLIS` 90_000 → 35_000: one S19 interval (30 s)
+  plus 5 s for the due beat to land, so the first missed beat detects and
+  the bot + ballot start in the same pass. A literal zero is not
+  expressible — `lastSeenAt` is always in the past, so zero would call
+  every live player gone. Recorded tradeoff: a transiently missed beat
+  can borrow a present seat until the next fresh beat sweeps it back,
+  and the detection counts as an episode. Shortening the S19 cadence
+  itself (10 s / 5 s beats) was proposed the same day and declined by
+  the owner — server writes must not increase — so 35 s at the existing
+  30 s cadence is the detection floor.
+
+Verification for this clarification: engine 660, functions 706 (+5 solo
+tests; `ManualPauseFlowTest` 15 → 20; +1 first-missed-beat detection test),
+services 360, app 338 — 2,064 tests, 0 failures, 0 skipped;
+`:services:assembleDebugAndroidTest` assembled. Counterfactuals run and
+caught: disabling the solo open gate (2 tests), the solo expiry clear
+(1 test), and reverting the detection threshold to 90 s (engine 2 tests +
+functions 2 tests).

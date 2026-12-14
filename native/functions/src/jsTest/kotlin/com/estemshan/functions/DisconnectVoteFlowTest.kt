@@ -167,6 +167,32 @@ class DisconnectVoteFlowTest {
   }
 
   @Test
+  fun theFirstMissedBeatDetectsWithoutTheOldGrace() {
+    // Owner ruling 2026-12-14: no 90 s detection grace. One missed S19 beat
+    // (30 s interval + 5 s landing margin = 35 s of silence) already holds
+    // the seat and opens the ballot in the same pass.
+    val detected = DisconnectVoteFlow.step(
+      matchFields(),
+      anchor,
+      hearts("u2" to anchor - 35_000L),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(DisconnectVoteFlow.Action.OPENED, detected.action)
+    assertEquals(
+      DisconnectVotePhase.VOTE.name,
+      entryOf(detected.marker, "p2")[DisconnectVoteState.PHASE_FIELD],
+    )
+
+    val insideMargin = DisconnectVoteFlow.step(
+      matchFields(),
+      anchor,
+      hearts("u2" to anchor - 34_000L),
+      emptyMap(),
+    ) as DisconnectVoteFlow.Step.NoWrite
+    assertEquals(DisconnectVoteFlow.Reason.NOT_DETECTED, insideMargin.reason)
+  }
+
+  @Test
   fun freshHeartbeatsAndMissingOnesNeverOpenAnything() {
     val fresh = DisconnectVoteFlow.step(
       matchFields(),
@@ -176,7 +202,7 @@ class DisconnectVoteFlowTest {
     ) as DisconnectVoteFlow.Step.NoWrite
     assertEquals(DisconnectVoteFlow.Reason.NOT_DETECTED, fresh.reason)
     assertEquals(
-      89_000L,
+      34_000L,
       fresh.retryAfterMillis,
       "the server hands back the earliest heartbeat that would go stale",
     )
@@ -190,7 +216,7 @@ class DisconnectVoteFlowTest {
       emptyMap(),
     ) as DisconnectVoteFlow.Step.NoWrite
     assertEquals(DisconnectVoteFlow.Reason.NOT_DETECTED, missing.reason)
-    assertEquals(89_000L, missing.retryAfterMillis)
+    assertEquals(34_000L, missing.retryAfterMillis)
   }
 
   @Test

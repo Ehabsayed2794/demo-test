@@ -62,10 +62,11 @@ class DisconnectVoteStateTest {
 
   @Test
   fun t16theStalenessThresholdIsTheRuntimesOwnDefinition() {
-    // The one place the runtime DEFINES the silence that counts as "gone":
-    // three S19 heartbeat intervals, so a single missed beat (worst case
-    // ~60 s of apparent silence) can never borrow a present player's seat.
-    assertEquals(90_000L, DisconnectVoteState.HEARTBEAT_STALE_AFTER_MILLIS)
+    // The one place the runtime DEFINES the silence that counts as "gone".
+    // Owner ruling 2026-12-14 cancels the detection grace (was 90 s = three
+    // S19 intervals): one 30 s interval plus 5 s for the due beat to land,
+    // so the first missed beat detects.
+    assertEquals(35_000L, DisconnectVoteState.HEARTBEAT_STALE_AFTER_MILLIS)
   }
 
   @Test
@@ -82,8 +83,12 @@ class DisconnectVoteStateTest {
       DisconnectVoteState.detectionDue(now - threshold, now),
     )
     assertFalse(
-      "a fresh beat (one interval old) is a live player",
+      "a beat exactly one interval old is inside its landing margin",
       DisconnectVoteState.detectionDue(now - 30_000L, now),
+    )
+    assertTrue(
+      "the first missed beat (interval + landing margin) is gone",
+      DisconnectVoteState.detectionDue(now - 35_000L, now),
     )
   }
 
