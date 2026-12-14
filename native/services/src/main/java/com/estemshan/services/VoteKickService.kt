@@ -148,6 +148,14 @@ class VoteKickService(
         return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
           "openVoteKick: a pause vote is already open."))
       }
+      // The other direction of the same gate (audit F1): a live disconnect
+      // ballot or granted pause blocks this open too. The two sides read the
+      // committed document in their own transactions, so whichever lands
+      // first wins and the other re-reads and refuses.
+      if (match.hasLiveDisconnectVote()) {
+        return@runTx TxOutcome.Err(ServiceException(VOTE_ALREADY_OPEN,
+          "openVoteKick: a disconnect vote is already open."))
+      }
       if (targetSeat !in match.seats.keys) {
         throw ServiceException(UNKNOWN_SEAT,
           "openVoteKick: seat '$targetSeat' does not exist in this match.")

@@ -124,4 +124,33 @@ class MatchModelsTest {
     assertEquals(setOf("p2", "p3"), doc.disconnectHeldSeats())
     assertEquals(setOf("p2"), doc.disconnectReclaimableSeats())
   }
+
+  @Test
+  fun onlyALiveBallotOrPauseHoldsTheTableAcrossMechanisms() {
+    fun live(phase: DisconnectVotePhase): Boolean {
+      val entry = DisconnectVoteState(
+        seatId = "p2",
+        phase = phase,
+        detectedAtMillis = 1_000L,
+        deadlineMillis = when (phase) {
+          DisconnectVotePhase.HOLD, DisconnectVotePhase.CANCELLED -> null
+          else -> 91_000L
+        },
+        verdict = if (phase == DisconnectVotePhase.WAIT) DisconnectVoteStatus.WAIT else null,
+      )
+      return MatchDoc.fromFields(
+        fields(disconnectVote = mapOf("p2" to entry.toFields())),
+      )!!.hasLiveDisconnectVote()
+    }
+
+    assertTrue("a VOTE ballot holds the table", live(DisconnectVotePhase.VOTE))
+    assertTrue("a granted WAIT pause holds the table", live(DisconnectVotePhase.WAIT))
+    assertFalse("a settled HOLD is reclaimable, not live", live(DisconnectVotePhase.HOLD))
+    assertFalse("a REPLACED seat is terminal", live(DisconnectVotePhase.REPLACED))
+    assertFalse("a CANCELLED entry is a dead flow", live(DisconnectVotePhase.CANCELLED))
+    assertFalse(
+      "no marker at all",
+      MatchDoc.fromFields(fields())!!.hasLiveDisconnectVote(),
+    )
+  }
 }

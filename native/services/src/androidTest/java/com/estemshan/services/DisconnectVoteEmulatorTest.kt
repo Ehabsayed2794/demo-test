@@ -9,7 +9,10 @@ import com.estemshan.engine.MatchMode
 import com.estemshan.engine.bot.BotPersonality
 import com.estemshan.engine.bot.BotTier
 import com.estemshan.services.model.MatchDoc
+import com.estemshan.services.model.Reasons
 import com.estemshan.services.model.SEAT_IDS
+import com.estemshan.services.model.ServiceException
+import com.estemshan.services.session.AuthPort
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
@@ -17,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -362,6 +366,47 @@ class DisconnectVoteEmulatorTest {
       MAJORITY_ANSWERS_REQUIRED,
       loadMatchDoc(seating, matchId).disconnectVote.getValue(subjectSeat).answeredCount,
     )
+  }
+
+  /**
+   * Audit F1, the Vote Kick side: a live disconnect ballot is a live vote,
+   * so `openVoteKick` must refuse with the same one-vote-at-a-time reason it
+   * already gives a live Manual Pause or Restart Round. The gate sits before
+   * every availability check, which is what lets this test drive it on a
+   * fresh match without playing the seven rounds Vote Kick normally needs:
+   * the refusal is about the table being busy, not about eligibility.
+   */
+  @Test
+  fun voteKickIsRefusedWhileADisconnectBallotIsLive() = runBlocking {
+    val seating = seating()
+    val match = ScriptedMatch(seating, SEED)
+    val matchId = match.start(MatchMode.UNRANKED)
+    match.dealAndOpenAuction()
+
+    val initial = loadMatchDoc(seating, matchId)
+    val subjectSeat = "p2"
+    seedSilentHeartbeat(seating, initial.seats.getValue(subjectSeat))
+    val opened = resolve(seating, initial.seats.getValue("p3"), matchId)
+    assertEquals("OPENED", opened["action"])
+    assertEquals(
+      DisconnectVotePhase.VOTE,
+      loadMatchDoc(seating, matchId).disconnectVote.getValue(subjectSeat).phase,
+    )
+
+    val initiator = clientForUid(seating, initial.seats.getValue("p1"))
+    val kick = VoteKickService(
+      initiator.db,
+      object : AuthPort {
+        override fun currentUid() = initiator.uid
+      },
+    )
+    val totals = initial.seats.keys.associateWith { 0 }
+    try {
+      kick.openVoteKick(matchId, subjectSeat, "", totals)
+      fail("expected VOTE_ALREADY_OPEN while a disconnect ballot is live")
+    } catch (e: ServiceException) {
+      assertEquals(Reasons.VOTE_ALREADY_OPEN, e.reason)
+    }
   }
 
   /**

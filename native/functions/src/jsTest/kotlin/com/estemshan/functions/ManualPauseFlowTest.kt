@@ -300,6 +300,23 @@ class ManualPauseFlowTest {
     assertTrue(resumed.clearMarker)
   }
 
+  @Test
+  fun aReopenAfterThePauseExpiredIsRefused() {
+    val endsAt = anchor + 120_000L
+    val fields = matchFields(manual = waitState(endsAt = endsAt))
+    val stillRunning = ManualPauseFlow.open(fields, "u2", endsAt - 1L)
+      as ManualPauseFlow.Open.Opened
+    assertEquals(endsAt - 1L + 30_000L, stillRunning.deadlineMillis)
+
+    val expired = ManualPauseFlow.open(fields, "u2", endsAt)
+      as ManualPauseFlow.Open.NoWrite
+    assertEquals(
+      ManualPauseFlow.Reason.NO_BALLOT,
+      expired.reason,
+      "the resolver owns the repeat; a late press cannot re-pause the table",
+    )
+  }
+
   // ── the one-transaction writes ───────────────────────────────────────
 
   private class FakeDb(
@@ -369,6 +386,19 @@ class ManualPauseFlowTest {
     assertEquals(false, refused["opened"])
     assertEquals(ManualPauseFlow.Reason.BUSY, refused["reason"])
     assertNull(busy.written)
+  }
+
+  @Test
+  fun aReopenAfterThePauseExpiredWritesNothing() = runTest {
+    val endsAt = anchor + 120_000L
+    val db = FakeDb(doc = matchFields(manual = waitState(endsAt = endsAt), version = 4))
+
+    val response = openManualPauseOnce(db, fakeRequest("u1"), DecisionClock { endsAt })
+
+    assertEquals(false, response["opened"])
+    assertEquals(ManualPauseFlow.Reason.NO_BALLOT, response["reason"])
+    assertNull(db.written, "a stale reopen cannot extend the pause the table just left")
+    assertTrue(db.deletedBallots.isEmpty())
   }
 
   @Test

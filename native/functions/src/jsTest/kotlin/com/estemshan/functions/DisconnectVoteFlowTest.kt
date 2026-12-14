@@ -542,6 +542,54 @@ class DisconnectVoteFlowTest {
     )
   }
 
+  @Test
+  fun aVoteKickHoldsTheDisconnectBallotQueued() {
+    val step = DisconnectVoteFlow.step(
+      matchFields(),
+      anchor,
+      hearts("u2" to anchor - 90_000L),
+      emptyMap(),
+      voteKickOpen = true,
+    ) as DisconnectVoteFlow.Step.Applied
+    assertEquals(DisconnectVoteFlow.Action.HELD, step.action)
+    assertEquals(
+      DisconnectVotePhase.HOLD.name,
+      entryOf(step.marker, "p2")[DisconnectVoteState.PHASE_FIELD],
+      "detected and queued — but no ballot opens over a Vote Kick vote",
+    )
+  }
+
+  @Test
+  fun aVoteKickRefusesTheDuringPauseReopen() {
+    val fields = matchFields(vote = mapOf("p2" to grantedWait("p2")))
+    val refused = DisconnectVoteFlow.revote(
+      fields,
+      "u1",
+      anchor + 10_000L,
+      voteKickOpen = true,
+    ) as DisconnectVoteFlow.Revote.NoWrite
+    assertEquals(DisconnectVoteFlow.Reason.BUSY, refused.reason)
+  }
+
+  @Test
+  fun aReopenAfterThePauseExpiredIsRefused() {
+    val endsAt = anchor + 90_000L
+    val fields = matchFields(
+      vote = mapOf("p2" to grantedWait("p2", endsAt = endsAt)),
+    )
+    val stillRunning = DisconnectVoteFlow.revote(fields, "u1", endsAt - 1L)
+      as DisconnectVoteFlow.Revote.Reopened
+    assertEquals(endsAt - 1L + 30_000L, stillRunning.deadlineMillis)
+
+    val expired = DisconnectVoteFlow.revote(fields, "u1", endsAt)
+      as DisconnectVoteFlow.Revote.NoWrite
+    assertEquals(
+      DisconnectVoteFlow.Reason.NO_BALLOT,
+      expired.reason,
+      "the resolver owns the repeat; a late press cannot re-pause the table",
+    )
+  }
+
   // ── who is asked ─────────────────────────────────────────────────────
 
   @Test
@@ -762,6 +810,7 @@ class DisconnectVoteFlowTest {
     private val inTxDoc: Map<String, Any?>? = null,
     private val hearts: Map<String, Long?> = emptyMap(),
     private val ballots: Map<String, Map<String, Any?>> = emptyMap(),
+    private val voteKickOpen: Boolean = false,
   ) : DisconnectVoteDb {
     var written: Map<String, Any?>? = null
       private set
@@ -785,6 +834,7 @@ class DisconnectVoteFlowTest {
         }
 
         override suspend fun readBallot(matchId: String, uid: String): Map<String, Any?>? = ballots[uid]
+        override suspend fun readVoteKickOpen(matchId: String): Boolean = voteKickOpen
         override fun updateMatch(matchId: String, updates: Map<String, Any?>) {
           written = updates
         }
@@ -1037,6 +1087,60 @@ class DisconnectVoteFlowTest {
     assertEquals(DisconnectVotePhase.WAIT.name, entry[DisconnectVoteState.PHASE_FIELD])
     assertEquals(anchor + 40_000L, entry[DisconnectVoteState.REVOTE_DEADLINE_FIELD])
     assertEquals(listOf("u1", "u3", "u4"), db.deletedBallots)
+  }
+
+  @Test
+  fun aRevoteIsRefusedWhileAVoteKickIsOpenAndWritesNothing() = runTest {
+    val db = FakeDb(
+      doc = matchFields(vote = mapOf("p2" to grantedWait("p2")), version = 9),
+      hearts = hearts("u2" to anchor - 90_000L),
+      voteKickOpen = true,
+    )
+
+    val response = revoteDisconnectOnce(db, fakeRequest("u1"), DecisionClock { anchor + 10_000L })
+
+    assertEquals(false, response["changed"])
+    assertEquals(DisconnectVoteFlow.Reason.BUSY, response["reason"])
+    assertNull(db.written)
+    assertTrue(db.deletedBallots.isEmpty())
+  }
+
+  @Test
+  fun aRevoteAfterThePauseExpiredWritesNothing() = runTest {
+    val endsAt = anchor + 90_000L
+    val db = FakeDb(
+      doc = matchFields(vote = mapOf("p2" to grantedWait("p2", endsAt = endsAt)), version = 9),
+      hearts = hearts("u2" to anchor - 90_000L),
+    )
+
+    val response = revoteDisconnectOnce(db, fakeRequest("u1"), DecisionClock { endsAt })
+
+    assertEquals(false, response["changed"])
+    assertEquals(DisconnectVoteFlow.Reason.NO_BALLOT, response["reason"])
+    assertNull(db.written, "a stale reopen cannot extend the pause the table just left")
+    assertTrue(db.deletedBallots.isEmpty())
+  }
+
+  @Test
+  fun aVoteKickOpenLeavesTheResolverQueueClosedButRecordsTheDetection() = runTest {
+    val db = FakeDb(
+      doc = matchFields(version = 3),
+      hearts = hearts("u2" to anchor - 90_000L),
+      voteKickOpen = true,
+    )
+
+    val response = resolveDisconnectOnce(db, fakeRequest("u3"), clockAtAnchor)
+
+    assertEquals(true, response["changed"])
+    assertEquals(DisconnectVoteFlow.Action.HELD, response["action"])
+    val entry = entryOf(markerOf(db.written!!)!!, "p2")
+    assertEquals(DisconnectVotePhase.HOLD.name, entry[DisconnectVoteState.PHASE_FIELD])
+    assertEquals(
+      null,
+      entry[DisconnectVoteState.DEADLINE_FIELD],
+      "no ballot opens over a Vote Kick vote",
+    )
+    assertEquals(mapOf("p2" to 1), db.written!![DisconnectVoteState.EPISODES_FIELD])
   }
 
   // ── the pause the decision machine obeys ─────────────────────────────

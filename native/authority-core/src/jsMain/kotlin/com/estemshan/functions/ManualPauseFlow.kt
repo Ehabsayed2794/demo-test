@@ -194,6 +194,15 @@ object ManualPauseFlow {
           Open.NoWrite(Reason.BALLOT_CLOSED, "openManualPauseVote: the reopened ballot's window has passed.")
         }
       }
+      // A WAIT whose own bound has passed is no longer a running pause: the
+      // resolver owes its ballot repeat, and a late press must not reopen (and
+      // so extend) a pause the table has already resumed from.
+      if (nowMillis >= state.deadlineMillis) {
+        return Open.NoWrite(
+          Reason.NO_BALLOT,
+          "openManualPauseVote: the pause has ended; the resolver repeats the ballot.",
+        )
+      }
       Open.Opened(
         action = Action.REVOTED,
         marker = state.copy(answeredCount = 0, revoteDeadlineMillis = deadline).toFields(),

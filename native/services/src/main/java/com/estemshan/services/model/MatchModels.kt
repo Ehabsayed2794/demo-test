@@ -518,6 +518,19 @@ data class MatchDoc(
       .keys
 
   /**
+   * One vote at a time (owner rulings 2026-12-12 and 2026-12-13): true while
+   * the disconnect flow holds the table with a `VOTE` ballot or a granted
+   * `WAIT` pause (including a pause whose bound has passed and the resolver
+   * still owes the repeat — the marker is live until that repeat lands).
+   * VoteKickService's open gate and RestartVoteService's cross-check read
+   * exactly this predicate.
+   */
+  fun hasLiveDisconnectVote(): Boolean =
+    disconnectVote.values.any {
+      it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
+    }
+
+  /**
    * S60: seated AND not removed — the gate every match write path
    * enforces. Removal is checked separately from membership so the
    * denial can name it (REMOVED_FROM_MATCH, S40-facing).

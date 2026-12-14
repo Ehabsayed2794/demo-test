@@ -84,3 +84,39 @@
   emulator suite extended (episode loop to the eighth exclusion, manual
   open/cast/converge, RANKED not-applicable) — assembled; the instrumented
   run itself is CI's.
+
+## 2026-12-14 — audit fixes (F1, F2, F3)
+
+The independent audit of `4c3f87b` found two cross-mechanism gaps and one
+coverage gap; the owner ordered them fixed. No rule value, copy or UI state
+changed — these close enforcement holes the rules already named.
+
+- **F1 — one vote at a time, both directions.** `DisconnectVoteFlow.step`
+  now takes `voteKickOpen` and refuses to open a queued ballot over a live
+  Vote Kick; `DisconnectVoteFlow.revote` refuses the during-pause reopen
+  over it. `DisconnectVoteDb.Tx` reads the committed `voteKick/current`
+  document inside the resolver's own transaction and passes the flag.
+  `VoteKickService.openVoteKick` now refuses while
+  `MatchDoc.hasLiveDisconnectVote()` (`VOTE` or `WAIT`), the mirror of the
+  existing Restart/Manual Pause gates; Restart's private cross-check reads
+  the same predicate. Whichever transaction commits first wins, and the
+  other re-reads and refuses — no two live votes can coexist.
+- **F2 — no stale re-pause after expiry.** `DisconnectVoteFlow.revote`
+  refuses a WAIT whose own bound has passed and which carries no reopened
+  ballot (`NO_BALLOT`), and `ManualPauseFlow.open` refuses the same shape on
+  the manual marker. The resolver's repeat is the only path back to a
+  ballot, so a retried «نكمل بالبوت» / continue-playing press that loses the
+  race with expiry cannot extend a pause the table already left.
+- **F3 — projection coverage.** `MatchDecisionUiTest` now covers
+  `manualPause` (ballot countdown, WAIT reopenability, reopened-ballot
+  deadline), `canOpenManualPause` (open ballot, WAIT, RANKED, held seat)
+  and the disconnect revote projection.
+
+Verification for this fix: engine 660, functions 700 (+8), services 360
+(+1), app 338 (+5) — 2,058 tests, 0 failures, 0 skipped;
+`:services:assembleDebugAndroidTest` assembled. Four counterfactuals were
+run and each was caught by its intended tests: removing the step's
+`voteKickOpen` gate, the revote BUSY gate, the disconnect pause-expiry
+guard, and the manual pause-expiry guard. The Vote Kick ↔ disconnect
+emulator test is added but, like the rest of the instrumented suite, runs
+in CI only.

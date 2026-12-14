@@ -76,6 +76,14 @@ interface DisconnectVoteDb {
      */
     suspend fun readRestartVoteOpen(matchId: String, nowMillis: Long): Boolean = false
 
+    /**
+     * True while a Vote Kick vote stands OPEN (owner ruling 2026-12-13: one
+     * vote at a time across mechanisms — a queued disconnect ballot must not
+     * open over it). Default false keeps test fakes compiling; the Admin
+     * implementation reads the document.
+     */
+    suspend fun readVoteKickOpen(matchId: String): Boolean = false
+
     fun updateMatch(matchId: String, updates: Map<String, Any?>)
 
     /**
@@ -184,7 +192,15 @@ suspend fun resolveDisconnectOnce(
     }
 
     val restartVoteOpen = tx.readRestartVoteOpen(matchId, now)
-    when (val step = DisconnectVoteFlow.step(fresh, now, hearts, choices, restartVoteOpen = restartVoteOpen)) {
+    val voteKickOpen = tx.readVoteKickOpen(matchId)
+    when (val step = DisconnectVoteFlow.step(
+      fresh,
+      now,
+      hearts,
+      choices,
+      restartVoteOpen = restartVoteOpen,
+      voteKickOpen = voteKickOpen,
+    )) {
       is DisconnectVoteFlow.Step.NoWrite ->
         disconnectNoWrite(step.reason, step.message, step.retryAfterMillis)
 
@@ -342,7 +358,14 @@ suspend fun revoteDisconnectOnce(
       ?: throw HttpsError("not-found", "revoteDisconnectVote: match '$matchId' was not found.")
     val now = clock.nowMillis()
     val restartVoteOpen = tx.readRestartVoteOpen(matchId, now)
-    when (val revote = DisconnectVoteFlow.revote(fresh, uid, now, restartVoteOpen = restartVoteOpen)) {
+    val voteKickOpen = tx.readVoteKickOpen(matchId)
+    when (val revote = DisconnectVoteFlow.revote(
+      fresh,
+      uid,
+      now,
+      restartVoteOpen = restartVoteOpen,
+      voteKickOpen = voteKickOpen,
+    )) {
       is DisconnectVoteFlow.Revote.NoWrite ->
         disconnectNoWrite(revote.reason, revote.message, DisconnectVoteFlow.MIN_RETRY_AFTER_MILLIS)
 
@@ -580,6 +603,15 @@ class AdminDisconnectVoteDb : DisconnectVoteDb {
       // document carries no deadline field since the 2026-12-13 refactor).
       val createdAt = timestampToMillis(fields["createdAt"]) ?: return false
       return nowMillis < createdAt + RestartRound.voteWindowSec * 1_000L
+    }
+
+    override suspend fun readVoteKickOpen(matchId: String): Boolean {
+      val ref = matchRef(matchId).collection("voteKick").doc("current")
+      val snap = tx.get(ref).await()
+      if (!snap.exists) return false
+      @Suppress("UNCHECKED_CAST")
+      val fields = dynamicToKotlin(snap.data()) as? Map<String, Any?> ?: return false
+      return fields["status"] == "OPEN"
     }
 
     override fun updateMatch(matchId: String, updates: Map<String, Any?>) {

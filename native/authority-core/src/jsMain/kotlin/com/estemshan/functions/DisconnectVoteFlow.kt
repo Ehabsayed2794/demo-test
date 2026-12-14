@@ -332,6 +332,7 @@ object DisconnectVoteFlow {
     ballotChoices: Map<String, DisconnectVoteChoice>,
     restartVoteOpen: Boolean = false,
     manualVoteOpen: Boolean = false,
+    voteKickOpen: Boolean = false,
   ): Step {
     if (!modeEligible(fields)) {
       return Step.NoWrite(
@@ -503,15 +504,16 @@ object DisconnectVoteFlow {
     }
 
     // 4. Open the first queued ballot if the table is free (single ballot).
-    // A live Restart Round vote or Manual Pause vote also holds the table:
-    // one vote at a time across mechanisms (owner rulings 2026-12-12 and
-    // 2026-12-13, symmetric in those services) — the queued ballot opens on
-    // a later pass. A settled HOLD (a verdict already recorded) never
-    // reopens on its own: only a fresh detection queues a ballot.
+    // A live Restart Round vote, Manual Pause vote or Vote Kick vote also
+    // holds the table: one vote at a time across mechanisms (owner rulings
+    // 2026-12-12 and 2026-12-13, symmetric in those services) — the queued
+    // ballot opens on a later pass. A settled HOLD (a verdict already
+    // recorded) never reopens on its own: only a fresh detection queues a
+    // ballot.
     val liveNow = entries.values.any {
       it.phase == DisconnectVotePhase.VOTE || it.phase == DisconnectVotePhase.WAIT
     }
-    if (!liveNow && !restartVoteOpen && !manualOpen) {
+    if (!liveNow && !restartVoteOpen && !manualOpen && !voteKickOpen) {
       val queued = entries.entries.sortedBy { it.key }
         .firstOrNull { it.value.phase == DisconnectVotePhase.HOLD && it.value.verdict == null }
       if (queued != null) {
@@ -672,7 +674,10 @@ object DisconnectVoteFlow {
    * [DisconnectVoteState.revoteDeadlineMillis]) — and only a CONTINUE /
    * NO_AGREEMENT win resumes play, settling the seat in `HOLD`. A WAIT win
    * grants a fresh 90 s from the new close. Pressing the button one-handed
-   * therefore never unpauses the table by itself.
+   * therefore never unpauses the table by itself. A press that lands after
+   * the pause's own bound is refused: the table already resumed and only the
+   * resolver's repeat brings the ballot back. A live Vote Kick also refuses
+   * the reopen — one vote at a time (A9.5).
    */
   fun revote(
     fields: Map<String, Any?>,
@@ -680,11 +685,12 @@ object DisconnectVoteFlow {
     nowMillis: Long,
     restartVoteOpen: Boolean = false,
     manualVoteOpen: Boolean = false,
+    voteKickOpen: Boolean = false,
   ): Revote {
     if (!modeEligible(fields)) {
       return Revote.NoWrite(Reason.NOT_APPLICABLE, "revoteDisconnectVote: this mode never asks the question.")
     }
-    if (restartVoteOpen || manualVoteOpen || manualPauseOpen(fields)) {
+    if (restartVoteOpen || manualVoteOpen || voteKickOpen || manualPauseOpen(fields)) {
       return Revote.NoWrite(Reason.BUSY, "revoteDisconnectVote: another vote holds the table.")
     }
     val waiting = DisconnectVoteState.parseAll(fields[DisconnectVoteState.VOTE_FIELD])
@@ -701,6 +707,17 @@ object DisconnectVoteFlow {
       } else {
         Revote.NoWrite(Reason.BALLOT_CLOSED, "revoteDisconnectVote: the reopened ballot's window has passed.")
       }
+    }
+    // A WAIT whose own bound has passed is no longer a running pause: the
+    // resolver owes its ballot repeat, and a late press must not reopen (and
+    // so extend) a pause the table has already resumed from. Enforced here as
+    // well as in the callable so a retried request cannot race the repeat.
+    val pauseEnd = waiting.deadlineMillis
+    if (pauseEnd == null || nowMillis >= pauseEnd) {
+      return Revote.NoWrite(
+        Reason.NO_BALLOT,
+        "revoteDisconnectVote: the pause has ended; the resolver repeats the ballot.",
+      )
     }
     val deadline = nowMillis + DisconnectVote.voteWindowSec * 1_000L
     return Revote.Reopened(

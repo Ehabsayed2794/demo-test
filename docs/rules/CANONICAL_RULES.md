@@ -935,6 +935,13 @@ no result enum, no charge path and no scoring change; every charge remains a cou
   expired pause) stays terminal — no migration reopens it. From A9's deployment the
   only new REPLACED entries are A9.2 exclusions.
 
+**Implementation note (2026-12-14, audit F1/F2).** A9.5's one-vote-at-a-time is enforced
+in BOTH directions: a live disconnect `VOTE`/`WAIT` refuses `openVoteKick`, and a live
+Vote Kick refuses a disconnect ballot's open or its during-pause reopen. A reopen call
+that arrives after the pause's own bound is refused — the table has already resumed and
+the resolver's repeat is the only path back to a ballot — so a stale «نكمل بالبوت» /
+continue-playing press can never re-pause the table.
+
 **What A9 does not change.** The detection signal and threshold (90 s of heartbeat
 silence), the electorate exclusions, the single-ballot queue, the 7th takeover's
 immediate fire and ballot cancellation (A8.2), every charge value, and RANKED's
