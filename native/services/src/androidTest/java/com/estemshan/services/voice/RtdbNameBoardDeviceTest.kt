@@ -46,8 +46,14 @@ class RtdbNameBoardDeviceTest {
     val arrival = CountDownLatch(1)
     val listener = object : ValueEventListener {
       override fun onDataChange(snapshot: DataSnapshot) {
-        seen.set(snapshot.getValue(String::class.java))
-        arrival.countDown()
+        // Registration fires immediately with the current (empty) value:
+        // that first null must not trip the latch, or the test races the
+        // owner's write below and intermittently asserts this null.
+        val value = snapshot.getValue(String::class.java)
+        if (value != null) {
+          seen.set(value)
+          arrival.countDown()
+        }
       }
 
       override fun onCancelled(error: DatabaseError) {

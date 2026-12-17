@@ -3,10 +3,13 @@ package com.estemshan.game.ui
 import android.Manifest
 import android.app.Activity
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,12 +30,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -50,8 +55,18 @@ import com.estemshan.game.ui.chooselevel.ChooseLevelScreen
 import com.estemshan.game.ui.chooselevel.ChooseLevelViewModel
 import com.estemshan.game.ui.creategame.CreateGameScreen
 import com.estemshan.game.ui.creategame.CreateGameViewModel
+import com.estemshan.game.ui.lobby.CreatedRoomDialogDesign
+import com.estemshan.game.ui.lobby.LobbyDesignScreen
+import com.estemshan.game.ui.lobby.LobbyDesignUiState
+import com.estemshan.game.ui.lobby.copyRoomCode
 import com.estemshan.game.ui.lobby.LobbyScreen
 import com.estemshan.game.ui.lobby.LobbyViewModel
+import com.estemshan.game.ui.lobby.UiLanguage
+import com.estemshan.game.ui.lobby.defaultCards
+import com.estemshan.game.ui.login.LoginBusy
+import com.estemshan.game.ui.login.LoginMode
+import com.estemshan.game.ui.login.LoginScreen as DesignLoginScreen
+import com.estemshan.game.ui.login.LoginUiState
 import com.estemshan.game.ui.login.LoginViewModel
 import com.estemshan.game.ui.onlinematch.ONLINE_MATCH_GRAPH
 import com.estemshan.game.ui.onlinematch.onlineMatchGraph
@@ -61,8 +76,14 @@ import com.estemshan.game.ui.quickmatch.QUICKMATCH_GRAPH
 import com.estemshan.game.ui.quickmatch.QuickMatchViewModel
 import com.estemshan.game.ui.quickmatch.quickMatchGraph
 import com.estemshan.game.ui.room.RoomScreen
+import com.estemshan.game.ui.room.RoomVoiceUiState
 import com.estemshan.game.ui.room.RoomVoiceViewModel
 import com.estemshan.game.ui.room.RoomViewModel
+import com.estemshan.game.ui.room.UiLanguage as RoomUiLanguage
+import com.estemshan.game.ui.room.WaitingRoomDesignScreen
+import com.estemshan.game.ui.room.WaitingRoomSeatUiState
+import com.estemshan.game.ui.room.WaitingRoomUiState
+import com.estemshan.game.ui.room.resolveSeatLabel
 import com.estemshan.game.ui.settings.DeleteAccountRoute
 import com.estemshan.game.ui.settings.SettingsRoute
 import com.estemshan.game.ui.settings.ThirdPartyNoticesRoute
@@ -113,10 +134,17 @@ fun EstemshanNav() {
       composable(Routes.SPLASH) {
         val splashVm: SplashViewModel = viewModel()
         val ready by splashVm.ready.collectAsStateWithLifecycle()
+        // Brand moment: the redesigned splash animation runs a fixed
+        // 5.2s timeline (matching the reference). Hold navigation until
+        // that timeline has played, but never add time beyond it when
+        // the session restore itself is the slower half.
+        val splashStartMs = remember { SystemClock.elapsedRealtime() }
         SplashScreen()
         val target = ready
         if (target != null) {
           LaunchedEffect(target) {
+            val remainingMs = 5200L - (SystemClock.elapsedRealtime() - splashStartMs)
+            if (remainingMs > 0) delay(remainingMs)
             // S18's cold-start resume: a live currentMatchId on the profile
             // routes the player straight into the match — the same call shape
             // as the lobby's onResumeMatch and the room→match handoff — with
@@ -136,12 +164,47 @@ fun EstemshanNav() {
         }
       }
       composable(Routes.LOGIN) {
-        LoginScreen(
-          state = authState,
-          onAnonymous = vm::signInAnonymously,
-          onEmail = vm::signInWithEmail,
-          onSignUp = vm::signUpWithEmail,
-          onGoogle = vm::signInWithGoogle,
+        // Approved S02 login (ui/login/LoginScreen.kt): local form
+        // state here, auth truth stays in LoginViewModel/AuthRepository.
+        // The auth state is mirrored into the form (busy / error /
+        // signed-in) and the designed Enter button performs the
+        // navigation — the same manual-enter step the S02 mock shows.
+        var loginForm by remember {
+          mutableStateOf(
+            LoginUiState(
+              googleEnabled =
+                com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank(),
+            ),
+          )
+        }
+        LaunchedEffect(authState) {
+          loginForm = when (val s = authState) {
+            is AuthUiState.SigningIn ->
+              loginForm.copy(
+                busy =
+                  if (loginForm.mode == LoginMode.CREATE) LoginBusy.CREATING
+                  else LoginBusy.SIGNING_IN,
+                errorMessage = null,
+              )
+            is AuthUiState.SignedIn ->
+              loginForm.copy(
+                busy = LoginBusy.NONE,
+                errorMessage = null,
+                signedInLabel = s.label,
+              )
+            is AuthUiState.Error ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = s.message)
+            is AuthUiState.SignedOut ->
+              loginForm.copy(busy = LoginBusy.NONE, errorMessage = null, signedInLabel = null)
+          }
+        }
+        DesignLoginScreen(
+          state = loginForm,
+          onStateChange = { loginForm = it },
+          onSignIn = vm::signInWithEmail,
+          onCreateAccount = vm::signUpWithEmail,
+          onGoogleClick = vm::signInWithGoogle,
+          onGuestClick = vm::signInAnonymously,
           onEnter = { nav.navigate(Routes.LOBBY) { popUpTo(Routes.LOGIN) { inclusive = true } } },
         )
       }
@@ -168,38 +231,83 @@ fun EstemshanNav() {
           }
         }
         EstemshanTheme {
-          LobbyScreen(
-            state = lobbyState,
-            uid = uid,
-            onCreateRoom = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
-            onJoinRoom = { code -> sfx.tapped(); uid?.let { lobbyVm.joinRoom(it, code) } },
-            onLeaveRoom = { uid?.let { lobbyVm.leaveRoom(it) } },
-            onDismissCreatedCode = lobbyVm::dismissCreatedCode,
-            onClearJoinError = lobbyVm::clearJoinError,
-            onQuickMatch = {
-              sfx.tapped()
-              // S69: explicit FULL + NORMAL — S68's config screen supplies
-              // real values here when it exists.
-              qvm.startMatch(gameType = GameType.FULL, scoringMode = ScoringMode.NORMAL)
-              nav.navigate(QUICKMATCH_GRAPH)
-            },
-            onPlayVsAi = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
-            // The resume entry's one navigation — the id comes from the
-            // state, and the view model forgets it so backing out of the
-            // match does not immediately re-offer it.
-            onResumeMatch = {
-              val matchId = lobbyState.resumableMatchId ?: return@LobbyScreen
-              sfx.tapped()
-              lobbyVm.clearResume()
-              nav.navigate(onlineMatchRoute(matchId))
-            },
-            onProfile = { nav.navigate(Routes.PROFILE) },
-            onSettings = { nav.navigate(Routes.SETTINGS) },
-            onSignOut = {
-              vm.signOut()
-              nav.navigate(Routes.LOGIN) { popUpTo(Routes.LOBBY) { inclusive = true } }
-            },
-          )
+          // Redesigned lobby (ui/lobby/LobbyDesignScreen.kt) is the open
+          // lobby surface, with the redesigned created-code dialog
+          // (CreatedRoomDialogDesign) overlaid when a code lands. The
+          // functional LobbyScreen remains as the fallback only for
+          // states the new design has no surface for — a resumable
+          // match or being seated in a room — so those flows keep
+          // working exactly as before, with the same single owner (VM).
+          if (lobbyState.resumableMatchId != null || lobbyState.roomCode != null) {
+            LobbyScreen(
+              state = lobbyState,
+              uid = uid,
+              onCreateRoom = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
+              onJoinRoom = { code -> sfx.tapped(); uid?.let { lobbyVm.joinRoom(it, code) } },
+              onLeaveRoom = { uid?.let { lobbyVm.leaveRoom(it) } },
+              onDismissCreatedCode = lobbyVm::dismissCreatedCode,
+              onClearJoinError = lobbyVm::clearJoinError,
+              onQuickMatch = {
+                sfx.tapped()
+                // S69: explicit FULL + NORMAL — S68's config screen supplies
+                // real values here when it exists.
+                qvm.startMatch(gameType = GameType.FULL, scoringMode = ScoringMode.NORMAL)
+                nav.navigate(QUICKMATCH_GRAPH)
+              },
+              onPlayVsAi = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
+              // The resume entry's one navigation — the id comes from the
+              // state, and the view model forgets it so backing out of the
+              // match does not immediately re-offer it.
+              onResumeMatch = {
+                val matchId = lobbyState.resumableMatchId ?: return@LobbyScreen
+                sfx.tapped()
+                lobbyVm.clearResume()
+                nav.navigate(onlineMatchRoute(matchId))
+              },
+              onProfile = { nav.navigate(Routes.PROFILE) },
+              onSettings = { nav.navigate(Routes.SETTINGS) },
+              onSignOut = {
+                vm.signOut()
+                nav.navigate(Routes.LOGIN) { popUpTo(Routes.LOBBY) { inclusive = true } }
+              },
+            )
+          } else {
+            val language =
+              if (LocalConfiguration.current.locales[0].language == "ar") UiLanguage.AR else UiLanguage.EN
+            val lobbyContext = LocalContext.current
+            Box(modifier = Modifier.fillMaxSize()) {
+              LobbyDesignScreen(
+                state = LobbyDesignUiState(
+                  language = language,
+                  playerName = (authState as? AuthUiState.SignedIn)?.label?.takeIf { it != uid }
+                    ?: stringResource(R.string.app_name),
+                  cards = defaultCards(
+                    language,
+                    com.estemshan.game.R.drawable.ranked_art,
+                    com.estemshan.game.R.drawable.friends_art,
+                    com.estemshan.game.R.drawable.ai_art,
+                  ),
+                ),
+                onFriendsClick = { sfx.tapped(); nav.navigate(Routes.CREATE_GAME) },
+                onAiClick = { sfx.tapped(); nav.navigate(Routes.CHOOSE_LEVEL) },
+                // No shop route exists in v1 (shop deferred); wired when it lands.
+                onShopClick = {},
+                onProfileClick = { nav.navigate(Routes.PROFILE) },
+                onSettingsClick = { nav.navigate(Routes.SETTINGS) },
+              )
+              // S06 created-code dialog (redesigned): overlays the lobby
+              // until dismissed; dismissing clears createdCode, which is
+              // the existing trigger that navigates into the room.
+              lobbyState.createdCode?.let { code ->
+                CreatedRoomDialogDesign(
+                  code = code,
+                  busy = lobbyState.busy,
+                  onCopyClick = { copyRoomCode(lobbyContext, code) },
+                  onDismiss = lobbyVm::dismissCreatedCode,
+                )
+              }
+            }
+          }
         }
       }
       composable(
@@ -274,37 +382,131 @@ fun EstemshanNav() {
           if (!micGranted) voiceVm.permissionNeeded()
           else voiceVm.start(code, me, players)
         }
+        // One permission-request behavior shared by both room surfaces: the
+        // old screen's Allow button and the redesign's own-mic press both
+        // funnel through the rationale dialog below.
+        val requestVoicePermission: () -> Unit = {
+          if (
+            activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+              activity,
+              Manifest.permission.RECORD_AUDIO,
+            )
+          ) {
+            showMicRationale.value = true
+          } else {
+            requestMic.launch(Manifest.permission.RECORD_AUDIO)
+          }
+        }
         EstemshanTheme {
-          RoomScreen(
-            state = roomState,
-            uid = uid,
-            onRefresh = roomVm::refresh,
-            // S27: the ready toggle IS the room's start — the primary tap.
-            onToggleReady = { sfx.tapped(); uid?.let { roomVm.toggleReady(it) } },
-            onLeave = {
-              voiceVm.close()
-              uid?.let { roomVm.leave(it) }
-              nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
-            },
-            // Part 2 (owner ruling 2026-12-09): the one name this client can
-            // read by rule. Other seats come from the server-side name source.
-            ownName = accountLabel,
-            voiceState = voiceState,
-            onVoicePermission = {
-              if (
-                activity != null &&
-                ActivityCompat.shouldShowRequestPermissionRationale(
-                  activity,
-                  Manifest.permission.RECORD_AUDIO,
-                )
-              ) {
-                showMicRationale.value = true
+          val room = roomState.room
+          if (room != null && uid != null && roomCode != null) {
+            // S08 redesign (WaitingRoomDesignScreen) is the open room surface
+            // once the room has loaded; the old RoomScreen remains the
+            // fallback for loading/gone, which the redesign has no surface
+            // for (same fallback pattern as the lobby redesign). Mic state
+            // is truthful since 0562649: Ready carries peerMicOn/ownMicOn/
+            // muteAllActive (LOCAL output mute only).
+            val voiceReady = voiceState as? RoomVoiceUiState.Ready
+            val guestName = stringResource(R.string.guest_name)
+            val designLanguage =
+              if (LocalConfiguration.current.locales[0].language == "ar") {
+                RoomUiLanguage.AR
               } else {
-                requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                RoomUiLanguage.EN
               }
-            },
-            onPushToTalk = voiceVm::setPushToTalk,
-          )
+            fun seatOf(player: String) = WaitingRoomSeatUiState(
+              name = resolveSeatLabel(
+                uid = player,
+                currentUid = uid,
+                ownName = accountLabel,
+                otherNames = roomState.playerNames,
+                guestName = guestName,
+              ),
+              ready = room.isReady(player),
+              isHost = player == room.creator,
+              micOn = voiceReady?.peerMicOn?.get(player) ?: false,
+            )
+            WaitingRoomDesignScreen(
+              state = WaitingRoomUiState(
+                language = designLanguage,
+                roomCode = roomCode,
+                you = WaitingRoomSeatUiState(
+                  name = resolveSeatLabel(
+                    uid = uid,
+                    currentUid = uid,
+                    ownName = accountLabel,
+                    otherNames = roomState.playerNames,
+                    guestName = guestName,
+                  ),
+                  ready = room.isReady(uid),
+                  isHost = uid == room.creator,
+                  micOn = voiceReady?.ownMicOn ?: false,
+                ),
+                others = room.players.filter { it != uid }.take(3).map { seatOf(it) },
+                youMicEnabled = voiceReady != null,
+                muteAllActive = voiceReady?.muteAllActive ?: false,
+                starting = room.canStart,
+                busy = roomState.busy,
+              ),
+              onLeaveClick = {
+                voiceVm.close()
+                roomVm.leave(uid)
+                nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
+              },
+              onCopyClick = { copyRoomCode(context, roomCode) },
+              onShareClick = {
+                sfx.tapped()
+                runCatching {
+                  context.startActivity(
+                    Intent.createChooser(
+                      Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, roomCode),
+                      null,
+                    ),
+                  )
+                }
+              },
+              onMuteAllClick = {
+                sfx.tapped()
+                voiceVm.setMuteAllActive(!(voiceReady?.muteAllActive ?: false))
+              },
+              // S27: the ready toggle IS the room's start — the primary tap.
+              onReadyToggleClick = { sfx.tapped(); roomVm.toggleReady(uid) },
+              onPushToTalk = { held ->
+                when {
+                  voiceReady != null -> voiceVm.setPushToTalk(held)
+                  // Not Ready because permission is still needed: pressing
+                  // the own mic asks for it, like the old Allow button.
+                  held && voiceState is RoomVoiceUiState.PermissionNeeded ->
+                    requestVoicePermission()
+                  else -> Unit
+                }
+              },
+              onRefresh = roomVm::refresh,
+              pollMatchId = room.matchId,
+            )
+          } else {
+            RoomScreen(
+              state = roomState,
+              uid = uid,
+              onRefresh = roomVm::refresh,
+              // S27: the ready toggle IS the room's start — the primary tap.
+              onToggleReady = { sfx.tapped(); uid?.let { roomVm.toggleReady(it) } },
+              onLeave = {
+                voiceVm.close()
+                uid?.let { roomVm.leave(it) }
+                nav.navigate(Routes.LOBBY) { popUpTo(Routes.ROOM_PATH) { inclusive = true } }
+              },
+              // Part 2 (owner ruling 2026-12-09): the one name this client can
+              // read by rule. Other seats come from the server-side name source.
+              ownName = accountLabel,
+              voiceState = voiceState,
+              onVoicePermission = requestVoicePermission,
+              onPushToTalk = voiceVm::setPushToTalk,
+            )
+          }
           if (showMicRationale.value) {
             AlertDialog(
               onDismissRequest = { showMicRationale.value = false },
@@ -465,85 +667,6 @@ fun EstemshanNav() {
   }
 }
 
-@Composable
-private fun LoginScreen(
-  state: AuthUiState,
-  onAnonymous: () -> Unit,
-  onEmail: (String, String) -> Unit,
-  onSignUp: (String, String) -> Unit,
-  onGoogle: () -> Unit,
-  onEnter: () -> Unit,
-) {
-  // No import outside this block: the Web client id is owner-supplied, and
-  // an unconfigured build must explain itself instead of failing on tap.
-  val googleConfigured = com.estemshan.game.BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank()
-  var email by remember { mutableStateOf("") }
-  var password by remember { mutableStateOf("") }
-  // S02/Q5: sign-in vs create-account is a local form choice; the auth state
-  // from the repository stays the single source of truth for the result.
-  var createAccount by remember { mutableStateOf(false) }
-
-  Column(
-    modifier = Modifier.fillMaxSize().padding(24.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-    Spacer(Modifier.height(16.dp))
-    OutlinedTextField(
-      value = email,
-      onValueChange = { email = it },
-      label = { Text(stringResource(R.string.login_email)) },
-      singleLine = true,
-    )
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-      value = password,
-      onValueChange = { password = it },
-      label = { Text(stringResource(R.string.login_password)) },
-      singleLine = true,
-      visualTransformation = PasswordVisualTransformation(),
-    )
-    Spacer(Modifier.height(16.dp))
-    Button(
-      onClick = {
-        if (createAccount) onSignUp(email, password) else onEmail(email, password)
-      },
-    ) {
-      Text(stringResource(if (createAccount) R.string.login_create_account else R.string.login_sign_in))
-    }
-    TextButton(onClick = { createAccount = !createAccount }) {
-      Text(stringResource(if (createAccount) R.string.login_sign_in_instead else R.string.login_no_account))
-    }
-    Spacer(Modifier.height(8.dp))
-    Button(onClick = onAnonymous) { Text(stringResource(R.string.login_play_anonymously)) }
-    Spacer(Modifier.height(8.dp))
-    Button(onClick = onGoogle, enabled = googleConfigured) {
-      Text(stringResource(R.string.login_google))
-    }
-    if (!googleConfigured) {
-      Text(stringResource(R.string.login_google_unavailable))
-    }
-    Spacer(Modifier.height(16.dp))
-    when (state) {
-      is AuthUiState.SigningIn -> Text(
-        stringResource(if (createAccount) R.string.login_signing_up else R.string.login_signing_in),
-      )
-      is AuthUiState.SignedIn -> {
-        Text(stringResource(R.string.login_signed_in))
-        // A uid is an identity, not a name. Only render a real label here;
-        // displayName / email local-part are fine, the uid fallback is not.
-        if (state.label != state.uid) {
-          Text(stringResource(R.string.login_signed_in_as, state.label))
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onEnter) { Text(stringResource(R.string.login_enter)) }
-      }
-      is AuthUiState.Error -> Text(stringResource(R.string.login_error, state.message))
-      is AuthUiState.SignedOut -> Unit
-    }
-  }
-}
 
 /** The nav-arg key [Routes.ROOM_PATH] declares; the lobby passes the code here. */
 private const val ROOM_CODE_KEY = "roomCode"

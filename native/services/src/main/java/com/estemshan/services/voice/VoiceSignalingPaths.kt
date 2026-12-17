@@ -23,6 +23,26 @@ object VoiceSignalingPaths {
 
   fun candidates(roomId: String, uid: String): String = "${peer(roomId, uid)}/candidates"
 
+  /** Push-to-talk held leaf under a peer node, read by the roster per seat. */
+  const val MIC_ON_CHILD = "micOn"
+
+  fun micOnPath(roomId: String, uid: String): String = "${peer(roomId, uid)}/$MIC_ON_CHILD"
+
+  /**
+   * Parse a peers snapshot into uid -> micOn. Only a Boolean `micOn` child
+   * counts; absent, wrong-typed or bad-uid entries are omitted — the same
+   * fail-open rule as the free-tier name board's parsePeers.
+   */
+  fun parseMicPeers(peers: Map<String, Any?>): Map<String, Boolean> {
+    val out = LinkedHashMap<String, Boolean>()
+    peers.forEach { (uid, value) ->
+      if (!isValidKey(uid)) return@forEach
+      val fields = value as? Map<*, *> ?: return@forEach
+      (fields[MIC_ON_CHILD] as? Boolean)?.let { out[uid] = it }
+    }
+    return out
+  }
+
   /**
    * A signal from [fromUid] addressed to [toUid]. Each sender owns the node,
    * so the published UID-scoped rules authorize it; each recipient reads only

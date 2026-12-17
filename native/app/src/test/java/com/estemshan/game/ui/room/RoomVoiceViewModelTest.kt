@@ -1,8 +1,17 @@
 package com.estemshan.game.ui.room
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -12,7 +21,19 @@ import org.junit.Test
  * a permanent denial sticks, a roster change rebuilds the session exactly
  * once); the session's own peer wiring is already covered in :services.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RoomVoiceViewModelTest {
+
+  // start() collects the session's mic-state flow in viewModelScope, which
+  // needs a Main dispatcher on the JVM; Unconfined runs it eagerly so flow
+  // emissions land in state synchronously, exactly as the assertions read.
+  @Before fun setUpMainDispatcher() {
+    Dispatchers.setMain(UnconfinedTestDispatcher())
+  }
+
+  @After fun tearDownMainDispatcher() {
+    Dispatchers.resetMain()
+  }
 
   private val room = "X7K2PQ"
   private val me = "uid-me"
@@ -86,7 +107,7 @@ class RoomVoiceViewModelTest {
 
     vm.start(room, me, listOf(me, friend))
 
-    assertEquals(RoomVoiceUiState.Ready, vm.state.value)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
     assertEquals("exactly one session", 1, starter.starts.size)
     val started = starter.starts.single()
     assertEquals(room, started.roomId)
@@ -103,7 +124,7 @@ class RoomVoiceViewModelTest {
     vm.start(room, me, listOf(me, friend))
     vm.start(room, me, listOf(me, friend))
 
-    assertEquals(RoomVoiceUiState.Ready, vm.state.value)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
     assertEquals("the same room+roster must not rebuild the mesh", 1, starter.starts.size)
     assertEquals("and must not close the live session", 0, starter.handles.single().closeCalls)
   }
@@ -116,7 +137,7 @@ class RoomVoiceViewModelTest {
     vm.start(room, me, listOf(me, friend))
     vm.start(room, me, listOf(me, friend, third))
 
-    assertEquals(RoomVoiceUiState.Ready, vm.state.value)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
     assertEquals("exactly one new session", 2, starter.starts.size)
     assertEquals(listOf(friend, third), starter.starts[1].peerUids)
     assertEquals("the old session is closed", 1, starter.handles[0].closeCalls)
@@ -128,7 +149,7 @@ class RoomVoiceViewModelTest {
 
     assertEquals(3, starter.starts.size)
     assertEquals(1, starter.handles[1].closeCalls)
-    assertEquals(RoomVoiceUiState.Ready, vm.state.value)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
   }
 
   @Test
@@ -191,7 +212,100 @@ class RoomVoiceViewModelTest {
     // no-op while live now opens a fresh session.
     vm.start(room, me, listOf(me, friend))
     assertEquals(2, starter.starts.size)
-    assertEquals(RoomVoiceUiState.Ready, vm.state.value)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
+  }
+
+  @Test
+  fun pushToTalkHeldSetsOwnMicOnAndReleaseClearsIt() {
+    val starter = FakeVoiceSessionStarter()
+    val vm = viewModel(starter)
+    vm.start(room, me, listOf(me, friend))
+    val handle = starter.handles.single()
+
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
+
+    vm.setPushToTalk(true)
+    assertEquals(listOf(true), handle.pushToTalkCalls)
+    assertEquals(
+      RoomVoiceUiState.Ready(ownMicOn = true),
+      vm.state.value,
+    )
+
+    vm.setPushToTalk(false)
+    assertEquals(listOf(true, false), handle.pushToTalkCalls)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
+  }
+
+  @Test
+  fun emittedPeerMicStatesLandInReadyExcludingSelf() {
+    val starter = FakeVoiceSessionStarter()
+    val vm = viewModel(starter)
+    vm.start(room, me, listOf(me, friend, third))
+    val handle = starter.handles.single()
+
+    handle.emitMicStates(mapOf(friend to true, me to true, third to false))
+
+    assertEquals(
+      RoomVoiceUiState.Ready(peerMicOn = mapOf(friend to true, third to false)),
+      vm.state.value,
+    )
+  }
+
+  @Test
+  fun setMuteAllActiveUpdatesStateAndDelegatesOnce() {
+    val starter = FakeVoiceSessionStarter()
+    val vm = viewModel(starter)
+    vm.start(room, me, listOf(me, friend))
+    val handle = starter.handles.single()
+
+    vm.setMuteAllActive(true)
+
+    assertEquals(listOf(true), handle.muteAllCalls)
+    assertEquals(
+      RoomVoiceUiState.Ready(muteAllActive = true),
+      vm.state.value,
+    )
+
+    vm.setMuteAllActive(false)
+    assertEquals(listOf(true, false), handle.muteAllCalls)
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
+  }
+
+  @Test
+  fun setMuteAllActiveIsANoOpOutsideReady() {
+    val idleVm = viewModel(FakeVoiceSessionStarter())
+    idleVm.setMuteAllActive(true)
+    assertEquals(RoomVoiceUiState.Idle, idleVm.state.value)
+
+    val permissionVm = viewModel(FakeVoiceSessionStarter())
+    permissionVm.permissionNeeded()
+    permissionVm.setMuteAllActive(true)
+    assertEquals(RoomVoiceUiState.PermissionNeeded, permissionVm.state.value)
+  }
+
+  @Test
+  fun closeThenStartBeginsWithDefaultMicState() {
+    val starter = FakeVoiceSessionStarter()
+    val vm = viewModel(starter)
+    vm.start(room, me, listOf(me, friend))
+    val handle = starter.handles.single()
+    handle.emitMicStates(mapOf(friend to true))
+    vm.setPushToTalk(true)
+    vm.setMuteAllActive(true)
+    assertEquals(
+      RoomVoiceUiState.Ready(
+        peerMicOn = mapOf(friend to true),
+        ownMicOn = true,
+        muteAllActive = true,
+      ),
+      vm.state.value,
+    )
+
+    vm.close()
+    assertEquals(RoomVoiceUiState.Idle, vm.state.value)
+
+    vm.start(room, me, listOf(me, friend))
+    assertEquals(RoomVoiceUiState.Ready(), vm.state.value)
   }
 
   // ==========================================================================
@@ -234,10 +348,15 @@ class RoomVoiceViewModelTest {
     private val onError: (String) -> Unit,
   ) : VoiceSessionHandle {
     val pushToTalkCalls = mutableListOf<Boolean>()
+    val muteAllCalls = mutableListOf<Boolean>()
     var closeCalls = 0
       private set
 
     private var muted = true
+
+    private val _peerMicStates =
+      MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    override val peerMicStates: StateFlow<Map<String, Boolean>> = _peerMicStates
 
     override fun setPushToTalk(held: Boolean) {
       pushToTalkCalls += held
@@ -246,11 +365,20 @@ class RoomVoiceViewModelTest {
 
     override fun isMuted(): Boolean = muted
 
+    override fun setMuteAllActive(active: Boolean) {
+      muteAllCalls += active
+    }
+
     override fun close() {
       closeCalls += 1
     }
 
     /** Drives the view model's error callback the way a dropped peer would. */
     fun fireError(message: String) = onError(message)
+
+    /** Publishes a mic snapshot the way the signaling layer would. */
+    fun emitMicStates(states: Map<String, Boolean>) {
+      _peerMicStates.value = states.toMap()
+    }
   }
 }

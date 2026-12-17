@@ -24,18 +24,22 @@ import org.webrtc.SessionDescription
  * type leaks into this class beyond the signaling seam.
  */
 class VoiceRoomSession(
-  private val engine: WebRtcVoiceEngine,
+  private val engine: VoiceEnginePort,
   private val signaling: DirectVoiceSignalingPort,
   private val roomId: String,
   private val selfUid: String,
   peerUids: List<String>,
   private val onError: (String) -> Unit = {},
+  private val onMicStates: (Map<String, Boolean>) -> Unit = {},
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : AutoCloseable {
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val legs = mutableMapOf<String, Leg>()
   private val sessions = mutableMapOf<String, VoiceSession>()
   private val observers = mutableListOf<AutoCloseable>()
+  private val remoteMute = RemoteTrackMuteController()
+
+  @Volatile private var pushToTalkHeld = false
 
   val peerCount: Int get() = sessions.size
 
@@ -53,6 +57,7 @@ class VoiceRoomSession(
       observers += signaling.observeFrom(roomId, peerUid, selfUid) { leg.onRemoteSignal(it) }
       if (leg.isOfferer) session.createOffer()
     }
+    observers += observePeerMicStates(signaling, roomId, peers, onMicStates)
     // A crashed app must not leave its SDP/ICE node behind; the server
     // removes this user's whole peer node when the socket drops.
     scope.launch {
@@ -60,9 +65,29 @@ class VoiceRoomSession(
     }
   }
 
-  /** Push-to-talk: held = transmit, released = silent. */
+  /**
+   * Push-to-talk: held = transmit, released = silent. The engine call is
+   * unchanged; the held state is also published on this device's `micOn`
+   * leaf so peers can render a truthful mic icon. A failed publish is
+   * reported like any signaling failure and never wedges push-to-talk.
+   */
   fun setPushToTalk(held: Boolean) {
     engine.setPushToTalk(VoiceRoomPolicy.micEnabled(held))
+    if (pushToTalkHeld == held) return
+    pushToTalkHeld = held
+    scope.launch {
+      runCatching {
+        signaling.publishMicState(roomId, selfUid, held)
+      }.onFailure { onError("voice signaling failed") }
+    }
+  }
+
+  /**
+   * Local output mute only: silences playback of every remote track on THIS
+   * device. Peers are never signalled and the local track is never touched.
+   */
+  fun setMuteAllActive(active: Boolean) {
+    remoteMute.setMuteAllActive(active)
   }
 
   fun isMuted(): Boolean = engine.isMuted()
@@ -70,6 +95,12 @@ class VoiceRoomSession(
   override fun close() {
     observers.forEach { runCatching { it.close() } }
     sessions.values.forEach { runCatching { it.close() } }
+    remoteMute.clear()
+    // Best-effort: clear the mic leaf first; the node removal that follows
+    // is the backstop (and removeOnDisconnect covers a crash).
+    runCatching {
+      runBlocking { withTimeout(10_000) { signaling.publishMicState(roomId, selfUid, false) } }
+    }
     // Normal leave: remove the signaling node before cancelling the scope,
     // so no SDP/ICE metadata survives the room. Best-effort only.
     runCatching {
@@ -101,7 +132,11 @@ class VoiceRoomSession(
 
     override fun onIceGatheringComplete() = Unit
 
-    override fun onRemoteTrack(track: AudioTrack) = Unit
+    override fun onRemoteTrack(track: AudioTrack) {
+      remoteMute.put(peerUid, RemoteTrackMuteController.TrackControl { enabled ->
+        track.setEnabled(enabled)
+      })
+    }
 
     override fun onRemoteDescriptionSet() = Unit
 

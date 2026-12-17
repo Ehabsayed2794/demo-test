@@ -74,6 +74,7 @@ fun LobbyScreen(
   // rather than in the view model. A successful join sets a room code, which
   // is the signal to close it.
   var showJoin by remember { mutableStateOf(false) }
+  val context = LocalContext.current
   LaunchedEffect(state.roomCode) {
     if (state.roomCode != null) showJoin = false
   }
@@ -173,14 +174,17 @@ fun LobbyScreen(
     CreatedRoomDialog(state.createdCode, state.busy, onDismissCreatedCode)
   }
   if (showJoin) {
-    JoinRoomDialog(
+    // S07 redesign (JoinRoomDialogDesign) replaces the old AlertDialog at
+    // this same call site; error enum maps 1:1 by name.
+    JoinRoomDialogDesign(
       busy = state.busy,
-      error = state.joinError,
+      error = state.joinError?.toJoinRoomErrorUi(),
       onJoin = onJoinRoom,
       onDismiss = {
         showJoin = false
         onClearJoinError()
       },
+      onPasteRequest = { readRoomCodeClipboard(context) },
     )
   }
 }
@@ -286,66 +290,30 @@ internal fun copyRoomCode(context: Context, code: String) {
 }
 
 /**
- * Join-by-code. The field uppercases as the player types — the alphabet is
- * uppercase and [normalizeRoomCode] would anyway, so a phone keyboard never
- * fights the player over case. A failed join keeps the dialog open and shows
- * the reason; dismissing it clears the stale error so reopening starts clean.
+ * The clipboard's current text for the join dialog's Paste button, or null
+ * when there is none. Fail-open like the name board: an unavailable or
+ * non-text clipboard is "no paste", never a crash; the design file trims
+ * and uppercases whatever comes back.
  */
-@Composable
-private fun JoinRoomDialog(
-  busy: Boolean,
-  error: LobbyJoinError?,
-  onJoin: (String) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  var code by remember { mutableStateOf("") }
-  AlertDialog(
-    onDismissRequest = { if (!busy) onDismiss() },
-    confirmButton = {
-      TextButton(onClick = { onJoin(code) }, enabled = !busy) {
-        if (busy) {
-          CircularProgressIndicator(modifier = Modifier.height(16.dp))
-        } else {
-          Text(stringResource(R.string.lobby_join_dialog_join))
-        }
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !busy) {
-        Text(stringResource(R.string.lobby_cancel))
-      }
-    },
-    title = { Text(stringResource(R.string.lobby_join_dialog_title)) },
-    text = {
-      Column {
-        OutlinedTextField(
-          value = code,
-          onValueChange = { code = it.uppercase() },
-          label = { Text(stringResource(R.string.lobby_join_dialog_hint)) },
-          singleLine = true,
-          isError = error != null,
-          enabled = !busy,
-        )
-        if (error != null) {
-          Spacer(Modifier.height(8.dp))
-          Text(
-            error.label(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-          )
-        }
-      }
-    },
-  )
+internal fun readRoomCodeClipboard(context: Context): String? {
+  return try {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      ?: return null
+    val clip = clipboard.primaryClip ?: return null
+    if (clip.itemCount == 0) return null
+    clip.getItemAt(0)?.coerceToText(context)?.toString()
+  } catch (e: Exception) {
+    null
+  }
 }
 
-@Composable
-private fun LobbyJoinError.label(): String = when (this) {
-  LobbyJoinError.EMPTY -> stringResource(R.string.lobby_join_error_empty)
-  LobbyJoinError.NOT_FOUND -> stringResource(R.string.lobby_join_error_not_found)
-  LobbyJoinError.FULL -> stringResource(R.string.lobby_join_error_full)
-  LobbyJoinError.CLOSED -> stringResource(R.string.lobby_join_error_closed)
-  LobbyJoinError.GENERIC -> stringResource(R.string.lobby_join_error_generic)
+/** The redesign's error mirror, 1:1 by name with the view-model enum. */
+private fun LobbyJoinError.toJoinRoomErrorUi(): JoinRoomErrorUi = when (this) {
+  LobbyJoinError.EMPTY -> JoinRoomErrorUi.EMPTY
+  LobbyJoinError.NOT_FOUND -> JoinRoomErrorUi.NOT_FOUND
+  LobbyJoinError.FULL -> JoinRoomErrorUi.FULL
+  LobbyJoinError.CLOSED -> JoinRoomErrorUi.CLOSED
+  LobbyJoinError.GENERIC -> JoinRoomErrorUi.GENERIC
 }
 
 // ── Previews: one per state the screen can hold ────────────────────────────
@@ -420,8 +388,13 @@ private fun LobbyCreatedPreview() {
 @Composable
 private fun LobbyJoinErrorPreview() {
   // The dialog is screen-local state, so the preview drives it through the
-  // same JoinRoomDialog the screen composes, at the state that fails.
+  // same JoinRoomDialogDesign the screen composes, at the state that fails.
   EstemshanTheme {
-    JoinRoomDialog(busy = false, error = LobbyJoinError.NOT_FOUND, onJoin = {}, onDismiss = {})
+    JoinRoomDialogDesign(
+      busy = false,
+      error = JoinRoomErrorUi.NOT_FOUND,
+      onJoin = {},
+      onDismiss = {},
+    )
   }
 }
